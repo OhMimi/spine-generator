@@ -3,8 +3,12 @@ import 'dotenv/config';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Command } from 'commander';
+import sharp from 'sharp';
+import { packSpineAtlas } from '../core/image/atlas.js';
+import { importPsdToSpine42 } from '../core/image/psdImporter.js';
 import { SpineGeneratorPipeline } from '../core/pipeline.js';
-import { AIProviderName, ArtStyle, AssetCategory } from '../core/types.js';
+import { exportSpine42Binary } from '../core/spine/binaryExporter.js';
+import { AIProviderName, ArtStyle, AssetCategory, PartImage } from '../core/types.js';
 import { startServer } from '../server/index.js';
 
 const program = new Command();
@@ -99,6 +103,85 @@ program
     console.log(`\n✅ 圖生 Spine 成功！`);
     console.log(`   📂 專案目錄: ${asset.outputDir}`);
     console.log(`   📦 ZIP 套件: ${asset.zipPath}\n`);
+  });
+
+program
+  .command('export-skel')
+  .description('將 Spine 4.2 skeleton.json 編譯為官方相容的二進位 .skel 檔案')
+  .argument('<jsonPath>', '輸入 skeleton.json 路徑')
+  .option('-o, --out <skelPath>', '輸出 .skel 路徑')
+  .action(async (jsonPath: string, opts) => {
+    const absIn = path.resolve(jsonPath);
+    const json = JSON.parse(await fs.readFile(absIn, 'utf-8'));
+    const buf = exportSpine42Binary(json);
+    const outPath = opts.out ? path.resolve(opts.out) : absIn.replace(/\.json$/i, '.skel');
+    await fs.writeFile(outPath, buf);
+    console.log(`\n✅ 已匯出 Spine 4.2 Binary (.skel): ${outPath} (${buf.length} bytes)\n`);
+  });
+
+program
+  .command('pack-atlas')
+  .description('將指定資料夾內的所有 PNG 圖片打包為 Spine 4.2 Texture Atlas (.atlas + .png)')
+  .argument('<imagesDir>', '輸入圖片資料夾')
+  .option('-o, --out <dir>', '輸出資料夾', './atlas_out')
+  .option('-n, --name <name>', 'Atlas 檔名（不含副檔名）', 'skeleton')
+  .action(async (imagesDir: string, opts) => {
+    const absDir = path.resolve(imagesDir);
+    const outDir = path.resolve(opts.out);
+    await fs.mkdir(outDir, { recursive: true });
+    const files = (await fs.readdir(absDir)).filter((f) => f.endsWith('.png'));
+    const parts: PartImage[] = [];
+    for (const f of files) {
+      const buf = await fs.readFile(path.join(absDir, f));
+      const m = await sharp(buf).metadata();
+      const name = path.parse(f).name;
+      parts.push({
+        spec: {
+          id: name,
+          name,
+          role: 'accessory',
+          boneName: 'root',
+          parentBone: 'root',
+          zIndex: 0,
+          width: m.width || 64,
+          height: m.height || 64,
+          pivotX: 0.5,
+          pivotY: 0.5,
+          boneX: 0,
+          boneY: 0,
+          boneLength: 24,
+          prompt: '',
+        },
+        pngBuffer: buf,
+        width: m.width || 64,
+        height: m.height || 64,
+      });
+    }
+    const atlas = await packSpineAtlas(parts, `${opts.name}.png`);
+    await fs.writeFile(path.join(outDir, `${opts.name}.atlas`), atlas.atlasText, 'utf-8');
+    await fs.writeFile(path.join(outDir, `${opts.name}.png`), atlas.pngBuffer);
+    console.log(
+      `\n✅ Texture Atlas 打包完成: ${outDir}/${opts.name}.atlas (${atlas.width}x${atlas.height}, ${parts.length} 張貼圖)\n`
+    );
+  });
+
+program
+  .command('import-psd')
+  .description('解析 Photoshop .psd 可見圖層並直接產生 Spine 4.2 skeleton.json + Atlas')
+  .argument('<psdPath>', '輸入 .psd 路徑')
+  .option('-o, --out <dir>', '輸出資料夾', './psd_out')
+  .action(async (psdPath: string, opts) => {
+    const absPsd = path.resolve(psdPath);
+    const outDir = path.resolve(opts.out);
+    await fs.mkdir(path.join(outDir, 'images'), { recursive: true });
+    const res = await importPsdToSpine42(await fs.readFile(absPsd), path.parse(absPsd).name);
+    await fs.writeFile(path.join(outDir, 'skeleton.json'), JSON.stringify(res.skeletonJson, null, 2));
+    await fs.writeFile(path.join(outDir, 'skeleton.atlas'), res.atlasText);
+    await fs.writeFile(path.join(outDir, 'skeleton.png'), res.atlasPng);
+    for (const p of res.parts) {
+      await fs.writeFile(path.join(outDir, 'images', `${p.spec.name}.png`), p.pngBuffer);
+    }
+    console.log(`\n✅ PSD 匯入完成: ${outDir} (共拆出 ${res.parts.length} 個圖層)\n`);
   });
 
 program

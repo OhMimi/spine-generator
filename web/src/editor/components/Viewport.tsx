@@ -1164,20 +1164,40 @@ export const Viewport: React.FC<ViewportProps> = ({
         const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
         const decoded = decodeMeshVertices(att, slotDef.bone, store.skeletonData.bones, boneWorld);
         if (decoded[d.vertexIndex]) {
-          if (store.mode === 'animate' && store.activeAnimation && !isMeshWeighted(att)) {
-            // Animate Mode: Write FFD Deform Keyframe relative to setup vertices!
-            const lp = worldToLocal(boneWorld.get(slotDef.bone), world.x, world.y);
-            const setupVerts = att.vertices || [];
+          if (store.mode === 'animate' && store.activeAnimation) {
             const anim = store.skeletonData.animations[store.activeAnimation];
             const existingDef = anim?.attachments?.[sel.skin]?.[sel.slot]?.[sel.name]?.deform?.find(
               (k) => Math.abs((k.time ?? 0) - store.currentTime) < 0.005
             );
-            const deltas = existingDef?.vertices
-              ? [...existingDef.vertices]
-              : new Array(setupVerts.length).fill(0);
-            deltas[d.vertexIndex * 2] = round2(lp.x - (setupVerts[d.vertexIndex * 2] ?? 0));
-            deltas[d.vertexIndex * 2 + 1] = round2(lp.y - (setupVerts[d.vertexIndex * 2 + 1] ?? 0));
-            store.upsertDeformKey(sel.skin, sel.slot, sel.name, deltas, true);
+            if (!isMeshWeighted(att)) {
+              // Unweighted Mesh FFD Deform Keyframe
+              const lp = worldToLocal(boneWorld.get(slotDef.bone), world.x, world.y);
+              const setupVerts = att.vertices || [];
+              const deltas = existingDef?.vertices
+                ? [...existingDef.vertices]
+                : new Array(setupVerts.length).fill(0);
+              deltas[d.vertexIndex * 2] = round2(lp.x - (setupVerts[d.vertexIndex * 2] ?? 0));
+              deltas[d.vertexIndex * 2 + 1] = round2(lp.y - (setupVerts[d.vertexIndex * 2 + 1] ?? 0));
+              store.upsertDeformKey(sel.skin, sel.slot, sel.name, deltas, true);
+            } else {
+              // Weighted Mesh FFD Deform Keyframe: 2 floats per bone weight entry in vertex order
+              const totalPairs = decoded.reduce((acc, v) => acc + v.weights.length, 0);
+              const deltas = existingDef?.vertices && existingDef.vertices.length === totalPairs * 2
+                ? [...existingDef.vertices]
+                : new Array(totalPairs * 2).fill(0);
+              let pairOffset = 0;
+              for (let vi = 0; vi < d.vertexIndex; vi++) {
+                pairOffset += decoded[vi].weights.length;
+              }
+              const targetV = decoded[d.vertexIndex];
+              targetV.weights.forEach((w, wi) => {
+                const bt = boneWorld.get(store.skeletonData.bones[w.boneIndex]?.name || '');
+                const lp = worldToLocal(bt, world.x, world.y);
+                deltas[(pairOffset + wi) * 2] = round2(lp.x - w.x);
+                deltas[(pairOffset + wi) * 2 + 1] = round2(lp.y - w.y);
+              });
+              store.upsertDeformKey(sel.skin, sel.slot, sel.name, deltas, true);
+            }
           } else {
             decoded[d.vertexIndex].worldX = world.x;
             decoded[d.vertexIndex].worldY = world.y;

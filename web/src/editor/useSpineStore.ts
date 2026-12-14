@@ -1615,7 +1615,7 @@ export function useSpineStore() {
   const updateBoneKeyValue = useCallback(
     (
       boneName: string,
-      prop: 'rotate' | 'translate' | 'scale',
+      prop: 'rotate' | 'translate' | 'scale' | 'shear',
       field: 'value' | 'x' | 'y',
       time: number,
       newValue: number,

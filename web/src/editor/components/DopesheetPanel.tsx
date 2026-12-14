@@ -54,6 +54,9 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
   const draggingKeyRef = useRef<{ key: SelectedKeyframe; startX: number; origTime: number } | null>(
     null
   );
+  const [boxSel, setBoxSel] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(
+    null
+  );
 
   const anim = store.skeletonData.animations[store.activeAnimation];
   const duration = useMemo(() => Math.max(getAnimationDuration(anim), 1.0), [anim]);
@@ -231,6 +234,13 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (boxSel && timelineRef.current) {
+      const rect = timelineRef.current.getBoundingClientRect();
+      const x = e.clientX - rect.left + timelineRef.current.scrollLeft;
+      const y = e.clientY - rect.top + timelineRef.current.scrollTop;
+      setBoxSel((prev) => (prev ? { ...prev, x1: x, y1: y } : null));
+      return;
+    }
     if (scrubbingRef.current) {
       store.setCurrentTime(timeFromClientX(e.clientX));
     } else if (draggingKeyRef.current) {
@@ -246,6 +256,33 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
   };
 
   const handlePointerUp = () => {
+    if (boxSel) {
+      const minX = Math.min(boxSel.x0, boxSel.x1);
+      const maxX = Math.max(boxSel.x0, boxSel.x1);
+      const minY = Math.min(boxSel.y0, boxSel.y1);
+      const maxY = Math.max(boxSel.y0, boxSel.y1);
+      if (maxX - minX > 4 || maxY - minY > 4) {
+        const picked: SelectedKeyframe[] = [];
+        rows.forEach((r, rowIdx) => {
+          // Ruler (24px) + Summary (22px) + rowIdx * 22px
+          const rowCenterY = 24 + 22 + rowIdx * 22 + 11;
+          if (rowCenterY < minY || rowCenterY > maxY) return;
+          for (const t of r.times) {
+            const kx = t * store.fps * pxPerFrame;
+            if (kx >= minX && kx <= maxX) {
+              picked.push({
+                category: r.category,
+                targetName: r.targetName,
+                property: r.property,
+                time: t,
+              });
+            }
+          }
+        });
+        store.setSelectedKeys(picked);
+      }
+      setBoxSel(null);
+    }
     scrubbingRef.current = false;
     draggingKeyRef.current = null;
   };
@@ -448,8 +485,20 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
           )}
         </div>
 
-        {/* Right Scrollable Timeline */}
-        <div ref={timelineRef} className="flex-1 overflow-auto relative bg-spine-input">
+        {/* Right Scrollable Timeline (supports Marquee Box Select) */}
+        <div
+          ref={timelineRef}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !timelineRef.current) return;
+            const rect = timelineRef.current.getBoundingClientRect();
+            const x = e.clientX - rect.left + timelineRef.current.scrollLeft;
+            const y = e.clientY - rect.top + timelineRef.current.scrollTop;
+            if (y > 46) {
+              setBoxSel({ x0: x, y0: y, x1: x, y1: y });
+            }
+          }}
+          className="flex-1 overflow-auto relative bg-spine-input"
+        >
           <div style={{ width: `${trackWidth}px` }} className="relative min-h-full">
             {/* Frame Ruler */}
             <div
@@ -525,6 +574,19 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
                 })}
               </div>
             ))}
+
+            {/* Marquee Box Selection Rectangle */}
+            {boxSel && (
+              <div
+                style={{
+                  left: `${Math.min(boxSel.x0, boxSel.x1)}px`,
+                  top: `${Math.min(boxSel.y0, boxSel.y1)}px`,
+                  width: `${Math.abs(boxSel.x1 - boxSel.x0)}px`,
+                  height: `${Math.abs(boxSel.y1 - boxSel.y0)}px`,
+                }}
+                className="absolute bg-spine-setup/20 border border-spine-setup pointer-events-none z-30"
+              />
+            )}
 
             {/* Vertical Red Playhead */}
             <div

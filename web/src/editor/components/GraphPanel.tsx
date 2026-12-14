@@ -7,7 +7,7 @@ interface GraphPanelProps {
   store: SpineStore;
 }
 
-type Channel = 'rotate' | 'translateX' | 'translateY' | 'scaleX' | 'scaleY';
+type Channel = 'rotate' | 'translateX' | 'translateY' | 'scaleX' | 'scaleY' | 'shearX' | 'shearY';
 
 export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
   const [channel, setChannel] = useState<Channel>('rotate');
@@ -22,30 +22,61 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
       ? store.selection.name
       : Object.keys(anim?.bones || {})[0] || '';
 
-  const propName: 'rotate' | 'translate' | 'scale' =
+  const propName: 'rotate' | 'translate' | 'scale' | 'shear' =
     channel === 'rotate'
       ? 'rotate'
       : channel.startsWith('translate')
         ? 'translate'
-        : 'scale';
+        : channel.startsWith('scale')
+          ? 'scale'
+          : 'shear';
+  const isTwoAxis = propName !== 'rotate';
+  const axisOffset = channel.endsWith('Y') ? 4 : 0;
 
   const keys = useMemo(() => {
     const tl = anim?.bones?.[boneName];
     const raw = (tl?.[propName] || []) as Array<Record<string, any>>;
     return raw.map((k) => {
       let val = 0;
+      let otherVal = 0;
       if (channel === 'rotate') val = k.value ?? 0;
-      else if (channel === 'translateX') val = k.x ?? 0;
-      else if (channel === 'translateY') val = k.y ?? 0;
-      else if (channel === 'scaleX') val = k.x ?? 1;
-      else if (channel === 'scaleY') val = k.y ?? 1;
+      else if (channel === 'translateX') {
+        val = k.x ?? 0;
+        otherVal = k.y ?? 0;
+      } else if (channel === 'translateY') {
+        val = k.y ?? 0;
+        otherVal = k.x ?? 0;
+      } else if (channel === 'scaleX') {
+        val = k.x ?? 1;
+        otherVal = k.y ?? 1;
+      } else if (channel === 'scaleY') {
+        val = k.y ?? 1;
+        otherVal = k.x ?? 1;
+      } else if (channel === 'shearX') {
+        val = k.x ?? 0;
+        otherVal = k.y ?? 0;
+      } else if (channel === 'shearY') {
+        val = k.y ?? 0;
+        otherVal = k.x ?? 0;
+      }
+      const rawCurve = k.curve as CurveValue | undefined;
+      const segCurve: CurveValue | undefined =
+        rawCurve === 'stepped'
+          ? 'stepped'
+          : Array.isArray(rawCurve)
+            ? isTwoAxis && rawCurve.length >= 8
+              ? rawCurve.slice(axisOffset, axisOffset + 4)
+              : rawCurve.slice(0, 4)
+            : undefined;
       return {
         time: k.time ?? 0,
         value: val,
-        curve: k.curve as CurveValue | undefined,
+        otherVal,
+        curve: segCurve,
+        rawCurve,
       };
     });
-  }, [anim, boneName, propName, channel]);
+  }, [anim, boneName, propName, channel, isTwoAxis, axisOffset]);
 
   const duration = Math.max(getAnimationDuration(anim), 1.0);
   const { minV, maxV } = useMemo(() => {
@@ -68,27 +99,45 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
   const fromSvgX = (x: number) => ((x - PAD_L) / (W - PAD_L - PAD_R)) * duration;
   const fromSvgY = (y: number) => maxV - ((y - PAD_T) / (H - PAD_T - PAD_B)) * (maxV - minV);
 
+  const packCurve = (k0: (typeof keys)[number], k1: (typeof keys)[number], seg4: number[]): number[] => {
+    if (!isTwoAxis) return seg4;
+    const base8 =
+      Array.isArray(k0.rawCurve) && k0.rawCurve.length >= 8
+        ? [...k0.rawCurve]
+        : [
+            round2(k0.time + (k1.time - k0.time) * 0.33),
+            round2(axisOffset === 0 ? k0.value : k0.otherVal),
+            round2(k0.time + (k1.time - k0.time) * 0.66),
+            round2(axisOffset === 0 ? k1.value : k1.otherVal),
+            round2(k0.time + (k1.time - k0.time) * 0.33),
+            round2(axisOffset === 4 ? k0.value : k0.otherVal),
+            round2(k0.time + (k1.time - k0.time) * 0.66),
+            round2(axisOffset === 4 ? k1.value : k1.otherVal),
+          ];
+    for (let i = 0; i < 4; i++) base8[axisOffset + i] = seg4[i];
+    return base8;
+  };
+
   const applyPreset = (preset: 'linear' | 'stepped' | 'easeIn' | 'easeOut' | 'easeInOut') => {
     if (!boneName || selectedIdx < 0 || selectedIdx >= keys.length - 1) return;
     const k0 = keys[selectedIdx];
     const k1 = keys[selectedIdx + 1];
     const dt = k1.time - k0.time;
-    const dv = k1.value - k0.value;
 
     let curve: CurveValue | undefined;
     if (preset === 'linear') curve = undefined;
     else if (preset === 'stepped') curve = 'stepped';
     else if (preset === 'easeIn') {
-      curve = [round2(k0.time + dt * 0.55), round2(k0.value), round2(k1.time), round2(k1.value)];
+      curve = packCurve(k0, k1, [round2(k0.time + dt * 0.55), round2(k0.value), round2(k1.time), round2(k1.value)]);
     } else if (preset === 'easeOut') {
-      curve = [round2(k0.time), round2(k0.value), round2(k0.time + dt * 0.45), round2(k1.value)];
+      curve = packCurve(k0, k1, [round2(k0.time), round2(k0.value), round2(k0.time + dt * 0.45), round2(k1.value)]);
     } else if (preset === 'easeInOut') {
-      curve = [
+      curve = packCurve(k0, k1, [
         round2(k0.time + dt * 0.42),
         round2(k0.value),
         round2(k0.time + dt * 0.58),
         round2(k1.value),
-      ];
+      ]);
     }
 
     store.setKeyframeCurve(
@@ -107,11 +156,7 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
     if (dragKeyValueRef.current && boneName) {
       const v = fromSvgY(sy);
       const field: 'value' | 'x' | 'y' =
-        channel === 'rotate'
-          ? 'value'
-          : channel === 'translateX' || channel === 'scaleX'
-            ? 'x'
-            : 'y';
+        channel === 'rotate' ? 'value' : channel.endsWith('X') ? 'x' : 'y';
       store.updateBoneKeyValue(boneName, propName, field, dragKeyValueRef.current.time, v, true);
       return;
     }
@@ -144,7 +189,7 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
 
     store.setKeyframeCurve(
       { category: 'bone', targetName: boneName, property: propName, time: k0.time },
-      existing
+      packCurve(k0, k1, existing)
     );
   };
 
@@ -180,6 +225,8 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
             ['translateY', 'Trans Y'],
             ['scaleX', 'Scale X'],
             ['scaleY', 'Scale Y'],
+            ['shearX', 'Shear X'],
+            ['shearY', 'Shear Y'],
           ] as const
         ).map(([ch, label]) => (
           <button

@@ -357,9 +357,13 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
                   { time: 1.0, value: 0 },
                 ],
                 translate: [
-                  { time: 0, x: 0, y: 0 },
+                  { time: 0, x: 0, y: 0, curve: [0.15, 0, 0.35, 10, 0.15, 0, 0.35, 15] },
                   { time: 0.5, x: 10, y: 15 },
                   { time: 1.0, x: 0, y: 0 },
+                ],
+                shear: [
+                  { time: 0, x: 0, y: 0, curve: [0.2, 0, 0.3, 5, 0.2, 0, 0.3, -3] },
+                  { time: 0.5, x: 5, y: -3 },
                 ],
               },
               ik_target: {
@@ -387,6 +391,14 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
             },
             attachments: {
               default: {
+                torso_slot: {
+                  torso_mesh: {
+                    deform: [
+                      { time: 0, offset: 0, vertices: [0, 0, 0, 0] },
+                      { time: 0.5, offset: 0, vertices: [3, -2, 1, 4] },
+                    ],
+                  },
+                },
                 cape_slot: {
                   cape_ffd: {
                     deform: [
