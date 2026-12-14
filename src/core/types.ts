@@ -136,6 +136,13 @@ export interface Spine42Slot {
   blend?: 'normal' | 'additive' | 'multiply' | 'screen';
 }
 
+export interface Spine42Sequence {
+  count: number;
+  start?: number;
+  digits?: number;
+  setup?: number;
+}
+
 export interface Spine42Attachment {
   type?: 'region' | 'mesh' | 'linkedmesh' | 'boundingbox' | 'path' | 'clipping' | 'point';
   name?: string;
@@ -148,6 +155,7 @@ export interface Spine42Attachment {
   width?: number;
   height?: number;
   color?: string;
+  sequence?: Spine42Sequence;
   // Mesh / LinkedMesh
   uvs?: number[];
   triangles?: number[];
@@ -321,7 +329,24 @@ export interface Spine42Animation {
   transform?: Record<string, Array<{ time?: number; mixRotate?: number; mixX?: number; mixY?: number; mixScaleX?: number; mixScaleY?: number; mixShearY?: number; curve?: 'stepped' | number[] }>>;
   path?: Record<string, Record<string, Array<Record<string, any>>>>;
   physics?: Record<string, Record<string, Array<Record<string, any>>>>;
-  attachments?: Record<string, Record<string, Record<string, { deform?: Array<{ time?: number; offset?: number; vertices?: number[]; curve?: 'stepped' | number[] }> }>>>;
+  attachments?: Record<
+    string,
+    Record<
+      string,
+      Record<
+        string,
+        {
+          deform?: Array<{ time?: number; offset?: number; vertices?: number[]; curve?: 'stepped' | number[] }>;
+          sequence?: Array<{
+            time?: number;
+            mode?: 'hold' | 'once' | 'loop' | 'pingpong' | 'onceReverse' | 'loopReverse' | 'pingpongReverse';
+            index?: number;
+            delay?: number;
+          }>;
+        }
+      >
+    >
+  >;
   drawOrder?: Array<{ time?: number; offsets?: Array<{ slot: string; offset: number }> }>;
   events?: Array<{ time?: number; name: string; int?: number; float?: number; string?: string; volume?: number; balance?: number }>;
 }

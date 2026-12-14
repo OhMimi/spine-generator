@@ -95,6 +95,8 @@ const SLOT_RGBA = 1;
 const SLOT_RGBA2 = 3;
 
 const ATTACHMENT_DEFORM = 0;
+const ATTACHMENT_SEQUENCE = 1;
+const SEQUENCE_MODES = ['hold', 'once', 'loop', 'pingpong', 'onceReverse', 'loopReverse', 'pingpongReverse'];
 const PATH_POSITION = 0;
 const PATH_SPACING = 1;
 const PATH_MIX = 2;
@@ -103,6 +105,13 @@ const PHYSICS_MIX = 7;
 const CURVE_LINEAR = 0;
 const CURVE_STEPPED = 1;
 const CURVE_BEZIER = 2;
+
+function writeSequence(w: BinaryWriter, seq: { count: number; start?: number; digits?: number; setup?: number }) {
+  w.writeVarInt(seq.count, true);
+  w.writeVarInt(seq.start ?? 1, true);
+  w.writeVarInt(seq.digits ?? 0, true);
+  w.writeVarInt(seq.setup ?? 0, true);
+}
 
 function isWeighted(att: Spine42Attachment, vertexCount: number): boolean {
   return Boolean(att.vertices && att.vertices.length > vertexCount * 2);
@@ -454,14 +463,17 @@ export function exportSpine42Binary(data: Spine42SkeletonJSON): Buffer {
           // Region
           const hasPath = Boolean(att.path && att.path !== (att.name || attName));
           const hasColor = Boolean(att.color && att.color.toLowerCase() !== 'ffffffff');
+          const hasSeq = Boolean(att.sequence);
           const hasRot = Boolean(att.rotation);
           if (hasPath) flags |= 16;
           if (hasColor) flags |= 32;
+          if (hasSeq) flags |= 64;
           if (hasRot) flags |= 128;
           w.writeByte(flags);
           if (hasCustomName) w.writeVarInt(intern(att.name), true);
           if (hasPath) w.writeVarInt(intern(att.path), true);
           if (hasColor) w.writeColorRGBA(att.color);
+          if (hasSeq) writeSequence(w, att.sequence!);
           if (hasRot) w.writeFloat(att.rotation!);
           w.writeFloat(att.x ?? 0);
           w.writeFloat(att.y ?? 0);
@@ -484,13 +496,16 @@ export function exportSpine42Binary(data: Spine42SkeletonJSON): Buffer {
           const weighted = isWeighted(att, vc);
           const hasPath = Boolean(att.path && att.path !== (att.name || attName));
           const hasColor = Boolean(att.color && att.color.toLowerCase() !== 'ffffffff');
+          const hasSeq = Boolean(att.sequence);
           if (hasPath) flags |= 16;
           if (hasColor) flags |= 32;
+          if (hasSeq) flags |= 64;
           if (weighted) flags |= 128;
           w.writeByte(flags);
           if (hasCustomName) w.writeVarInt(intern(att.name), true);
           if (hasPath) w.writeVarInt(intern(att.path), true);
           if (hasColor) w.writeColorRGBA(att.color);
+          if (hasSeq) writeSequence(w, att.sequence!);
           const tris = att.triangles || [];
           // SkeletonBinary reads (vertices.length - hullLength - 2) * 3 triangles!
           // Solve hullLength so triCount matches exactly: vertices.length = vc * 2
@@ -823,7 +838,7 @@ export function exportSpine42Binary(data: Spine42SkeletonJSON): Buffer {
       }
     }
 
-    // 11g. Deform timelines
+    // 11g. Attachment timelines (Deform & Sequence)
     const deformSkins = Object.entries(anim.attachments || {}).filter(([skn]) => skinIndex.has(skn));
     w.writeVarInt(deformSkins.length, true);
     for (const [skn, slotMap] of deformSkins) {
@@ -832,26 +847,50 @@ export function exportSpine42Binary(data: Spine42SkeletonJSON): Buffer {
       w.writeVarInt(validSlots.length, true);
       for (const [sn, attMap] of validSlots) {
         w.writeVarInt(slotIndex.get(sn)!, true);
-        const validAtts = Object.entries(attMap || {}).filter(([, a]) => a.deform && a.deform.length > 0);
-        w.writeVarInt(validAtts.length, true);
-        for (const [attName, attTl] of validAtts) {
-          const arr = attTl.deform!;
-          w.writeVarInt(intern(attName), true);
-          w.writeByte(ATTACHMENT_DEFORM);
-          w.writeVarInt(arr.length, true);
-          w.writeVarInt(0, true); // bezierCount
-          w.writeFloat(arr[0].time ?? 0);
-          for (let i = 0; i < arr.length; i++) {
-            const k = arr[i];
-            const verts = k.vertices || [];
-            w.writeVarInt(verts.length, true);
-            if (verts.length > 0) {
-              w.writeVarInt(k.offset ?? 0, true);
-              for (const v of verts) w.writeFloat(v);
+        const timelineItems: Array<{ attName: string; kind: 'deform' | 'sequence'; arr: any[] }> = [];
+        for (const [attName, attTl] of Object.entries(attMap || {})) {
+          if (attTl.deform && attTl.deform.length > 0) {
+            timelineItems.push({ attName, kind: 'deform', arr: attTl.deform });
+          }
+          if (attTl.sequence && attTl.sequence.length > 0) {
+            timelineItems.push({ attName, kind: 'sequence', arr: attTl.sequence });
+          }
+        }
+        w.writeVarInt(timelineItems.length, true);
+        for (const item of timelineItems) {
+          w.writeVarInt(intern(item.attName), true);
+          if (item.kind === 'deform') {
+            const arr = item.arr;
+            w.writeByte(ATTACHMENT_DEFORM);
+            w.writeVarInt(arr.length, true);
+            w.writeVarInt(0, true); // bezierCount
+            w.writeFloat(arr[0].time ?? 0);
+            for (let i = 0; i < arr.length; i++) {
+              const k = arr[i];
+              const verts = k.vertices || [];
+              w.writeVarInt(verts.length, true);
+              if (verts.length > 0) {
+                w.writeVarInt(k.offset ?? 0, true);
+                for (const v of verts) w.writeFloat(v);
+              }
+              if (i < arr.length - 1) {
+                w.writeFloat(arr[i + 1].time ?? 0);
+                w.writeByte(k.curve === 'stepped' ? CURVE_STEPPED : CURVE_LINEAR);
+              }
             }
-            if (i < arr.length - 1) {
-              w.writeFloat(arr[i + 1].time ?? 0);
-              w.writeByte(k.curve === 'stepped' ? CURVE_STEPPED : CURVE_LINEAR);
+          } else {
+            const arr = item.arr;
+            w.writeByte(ATTACHMENT_SEQUENCE);
+            w.writeVarInt(arr.length, true);
+            let lastDelay = 0;
+            for (const k of arr) {
+              const modeIdx = Math.max(0, SEQUENCE_MODES.indexOf(k.mode || 'hold'));
+              const idx = k.index ?? 0;
+              const delay = k.delay ?? lastDelay;
+              lastDelay = delay;
+              w.writeFloat(k.time ?? 0);
+              w.writeInt32((modeIdx & 0xf) | (idx << 4));
+              w.writeFloat(delay);
             }
           }
         }

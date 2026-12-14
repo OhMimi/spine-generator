@@ -1346,6 +1346,40 @@ export function useSpineStore() {
     [activeAnimation, currentTime, commitSkeleton, updateSkeletonTransient]
   );
 
+  const upsertSequenceKey = useCallback(
+    (
+      skinName: string,
+      slotName: string,
+      attName: string,
+      modeVal: 'hold' | 'once' | 'loop' | 'pingpong' | 'onceReverse' | 'loopReverse' | 'pingpongReverse',
+      index: number,
+      delay: number
+    ) => {
+      if (!activeAnimation) return;
+      commitSkeleton((draft) => {
+        const anim = draft.animations[activeAnimation];
+        if (!anim) return;
+        if (!anim.attachments) anim.attachments = {};
+        if (!anim.attachments[skinName]) anim.attachments[skinName] = {};
+        if (!anim.attachments[skinName][slotName]) anim.attachments[skinName][slotName] = {};
+        if (!anim.attachments[skinName][slotName][attName]) {
+          anim.attachments[skinName][slotName][attName] = {};
+        }
+        const arr = (anim.attachments[skinName][slotName][attName].sequence =
+          anim.attachments[skinName][slotName][attName].sequence || []);
+        const t = Math.round(currentTime * 1000) / 1000;
+        const payload = { time: t, mode: modeVal, index, delay };
+        const ex = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+        if (ex) Object.assign(ex, payload);
+        else {
+          arr.push(payload);
+          arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+        }
+      });
+    },
+    [activeAnimation, currentTime, commitSkeleton]
+  );
+
   // --- Linked Mesh Creation ---
   const createLinkedMesh = useCallback(
     (sourceSkin: string, slotName: string, sourceMeshName: string, targetSkin?: string) => {
@@ -1743,6 +1777,7 @@ export function useSpineStore() {
     setKeyframeCurve,
     cleanupRedundantKeys,
     upsertDeformKey,
+    upsertSequenceKey,
     createLinkedMesh,
     keyConstraint,
     toggleSkinBone,

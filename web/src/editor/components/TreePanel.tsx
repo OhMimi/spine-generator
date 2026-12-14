@@ -54,7 +54,28 @@ export const TreePanel: React.FC<TreePanelProps> = ({ store, asset, onAtlasUpdat
   );
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
+  const [renamingAnim, setRenamingAnim] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const expandAll = () => {
+    const all = new Set<string>([
+      'root-bones',
+      'draw-order',
+      'constraints',
+      'events',
+      'images',
+      'skins',
+      'animations',
+    ]);
+    store.skeletonData.bones.forEach((b) => all.add(`bone:${b.name}`));
+    store.skeletonData.slots.forEach((s) => all.add(`slot:${s.name}`));
+    setExpanded(all);
+  };
+
+  const collapseAll = () => {
+    setExpanded(new Set(['root-bones']));
+  };
 
   const toggleExpand = (id: string) => {
     setExpanded((prev) => {
@@ -410,17 +431,33 @@ export const TreePanel: React.FC<TreePanelProps> = ({ store, asset, onAtlasUpdat
   return (
     <div className="flex flex-col h-full bg-spine-panel select-none">
       {/* Tree Header */}
-      <div className="h-7 px-2 bg-spine-header border-b border-spine-border flex items-center justify-between shrink-0">
+      <div className="h-7 px-2 bg-spine-header border-b border-spine-border flex items-center justify-between gap-1 shrink-0">
         <span className="text-[11px] font-semibold text-white tracking-wide">Tree</span>
-        <div className="relative flex items-center">
-          <Search className="w-3 h-3 text-spine-muted absolute left-1.5 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search..."
-            className="spine-input pl-5 w-28 h-5 text-[10px]"
-          />
+        <div className="flex items-center gap-1">
+          <button
+            onClick={expandAll}
+            title="全部展開"
+            className="px-1 text-[9px] bg-spine-control hover:bg-spine-controlHover border border-spine-border rounded-sm text-spine-muted hover:text-white"
+          >
+            +
+          </button>
+          <button
+            onClick={collapseAll}
+            title="全部摺疊"
+            className="px-1 text-[9px] bg-spine-control hover:bg-spine-controlHover border border-spine-border rounded-sm text-spine-muted hover:text-white"
+          >
+            −
+          </button>
+          <div className="relative flex items-center">
+            <Search className="w-3 h-3 text-spine-muted absolute left-1.5 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search..."
+              className="spine-input pl-5 w-24 h-5 text-[10px]"
+            />
+          </div>
         </div>
       </div>
 
@@ -662,6 +699,10 @@ export const TreePanel: React.FC<TreePanelProps> = ({ store, asset, onAtlasUpdat
                     store.setActiveAnimation(animName);
                     store.setSelection({ type: 'animation', name: animName });
                   }}
+                  onDoubleClick={() => {
+                    setRenamingAnim(animName);
+                    setRenameDraft(animName);
+                  }}
                   className={`flex items-center h-[20px] px-2 text-[11px] cursor-pointer ${
                     isAct
                       ? 'bg-spine-animate/25 text-white font-medium'
@@ -673,7 +714,35 @@ export const TreePanel: React.FC<TreePanelProps> = ({ store, asset, onAtlasUpdat
                       isAct ? 'bg-spine-animate' : 'bg-spine-borderLight'
                     }`}
                   />
-                  <span className="truncate flex-1">{animName}</span>
+                  {renamingAnim === animName ? (
+                    <input
+                      autoFocus
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onBlur={() => {
+                        if (renameDraft.trim() && renameDraft.trim() !== animName) {
+                          store.renameAnimation(animName, renameDraft.trim());
+                        }
+                        setRenamingAnim(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          if (renameDraft.trim() && renameDraft.trim() !== animName) {
+                            store.renameAnimation(animName, renameDraft.trim());
+                          }
+                          setRenamingAnim(null);
+                        } else if (e.key === 'Escape') {
+                          setRenamingAnim(null);
+                        }
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="spine-input h-4 py-0 text-[10px] flex-1"
+                    />
+                  ) : (
+                    <span className="truncate flex-1" title="雙擊重新命名動畫">
+                      {animName}
+                    </span>
+                  )}
                 </div>
               );
             })}

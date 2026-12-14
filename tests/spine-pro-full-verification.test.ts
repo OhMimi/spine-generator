@@ -293,7 +293,15 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
                 torso_mesh: { ...baseMesh, vertices: weightedVerts },
               },
               cape_slot: {
-                cape_region: { type: 'region', path: 'cape', x: 0, y: 0, width: 60, height: 90 },
+                cape_region: {
+                  type: 'region',
+                  path: 'cape_seq_',
+                  x: 0,
+                  y: 0,
+                  width: 60,
+                  height: 90,
+                  sequence: { count: 2, start: 1, digits: 2, setup: 0 },
+                },
                 cape_ffd: unweightedMesh,
               },
               path_slot: {
@@ -400,6 +408,12 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
                   },
                 },
                 cape_slot: {
+                  cape_region: {
+                    sequence: [
+                      { time: 0, mode: 'loop', index: 0, delay: 0.1 },
+                      { time: 0.5, mode: 'hold', index: 1, delay: 0.1 },
+                    ],
+                  },
                   cape_ffd: {
                     deform: [
                       { time: 0, offset: 0, vertices: [0, 0, 0, 0] },
@@ -431,7 +445,7 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
         },
       };
 
-      // Build matching Spine 4.2 Atlas
+      // Build matching Spine 4.2 Atlas (including sequence frames cape_seq_01, cape_seq_02)
       const atlasText = [
         'skeleton.png',
         'size:512,512',
@@ -441,6 +455,10 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
         '  bounds:4,4,80,100',
         'cape',
         '  bounds:90,4,60,90',
+        'cape_seq_01',
+        '  bounds:160,4,60,90',
+        'cape_seq_02',
+        '  bounds:230,4,60,90',
         '',
       ].join('\n');
 

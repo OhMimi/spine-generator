@@ -11,6 +11,8 @@ import {
   Play,
   Repeat,
   Rewind,
+  SkipBack,
+  SkipForward,
   Trash2,
 } from 'lucide-react';
 import { SpineStore } from '../useSpineStore';
@@ -159,21 +161,34 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
       });
     }
 
-    // Deform (FFD) Timelines
+    // Deform (FFD) & Sequence Timelines
     for (const [skinName, skinMap] of Object.entries(anim.attachments || {})) {
       for (const [slotName, slotMap] of Object.entries(skinMap || {})) {
         for (const [attName, attTl] of Object.entries(slotMap || {})) {
-          if (!attTl.deform || attTl.deform.length === 0) continue;
-          list.push({
-            id: `deform:${skinName}:${slotName}:${attName}`,
-            label: attName,
-            sublabel: 'deform',
-            category: 'deform',
-            targetName: `${skinName}:${slotName}:${attName}`,
-            property: 'deform',
-            color: PROP_COLORS.deform,
-            times: attTl.deform.map((k) => k.time ?? 0),
-          });
+          if (attTl.deform && attTl.deform.length > 0) {
+            list.push({
+              id: `deform:${skinName}:${slotName}:${attName}`,
+              label: attName,
+              sublabel: 'deform',
+              category: 'deform',
+              targetName: `${skinName}:${slotName}:${attName}`,
+              property: 'deform',
+              color: PROP_COLORS.deform,
+              times: attTl.deform.map((k) => k.time ?? 0),
+            });
+          }
+          if (attTl.sequence && attTl.sequence.length > 0) {
+            list.push({
+              id: `seq:${skinName}:${slotName}:${attName}`,
+              label: attName,
+              sublabel: 'sequence',
+              category: 'deform',
+              targetName: `${skinName}:${slotName}:${attName}`,
+              property: 'sequence',
+              color: '#38bdf8',
+              times: attTl.sequence.map((k) => k.time ?? 0),
+            });
+          }
         }
       }
     }
@@ -319,6 +334,17 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
         </button>
         <button
           onClick={() => {
+            store.setPlaying(false);
+            const prev = [...summaryTimes].reverse().find((t) => t < store.currentTime - 0.005);
+            if (prev !== undefined) store.setCurrentTime(prev);
+          }}
+          title="跳至上一個關鍵幀 (Prev Key)"
+          className="spine-btn px-1.5"
+        >
+          <SkipBack className="w-3 h-3" />
+        </button>
+        <button
+          onClick={() => {
             if (store.mode !== 'animate') store.setMode('animate');
             store.setPlayDirection(-1);
             store.setPlaying(!store.playing);
@@ -340,6 +366,17 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
           }`}
         >
           {store.playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+        </button>
+        <button
+          onClick={() => {
+            store.setPlaying(false);
+            const next = summaryTimes.find((t) => t > store.currentTime + 0.005);
+            if (next !== undefined) store.setCurrentTime(next);
+          }}
+          title="跳至下一個關鍵幀 (Next Key)"
+          className="spine-btn px-1.5"
+        >
+          <SkipForward className="w-3 h-3" />
         </button>
         <button
           onClick={() => {

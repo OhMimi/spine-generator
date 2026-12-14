@@ -374,6 +374,76 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
                   <Pentagon className="w-3.5 h-3.5" />
                   轉換為 Mesh 網格 (Convert to Mesh)
                 </button>
+
+                {/* Spine 4.2 Image Sequence */}
+                <div className="pt-2 border-t border-spine-border space-y-1.5">
+                  <label className="flex items-center gap-1.5 text-[10px] text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(att.sequence)}
+                      onChange={(e) =>
+                        store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                          sequence: e.target.checked
+                            ? { count: 4, start: 1, digits: 2, setup: 0 }
+                            : undefined,
+                        })
+                      }
+                    />
+                    Image Sequence (4.2 序列幀動畫)
+                  </label>
+                  {att.sequence && (
+                    <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <NumInput
+                          label="Count"
+                          value={att.sequence.count}
+                          onChange={(count) =>
+                            store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                              sequence: { ...att.sequence!, count: Math.max(1, Math.round(count)) },
+                            })
+                          }
+                        />
+                        <NumInput
+                          label="Start"
+                          value={att.sequence.start ?? 1}
+                          onChange={(start) =>
+                            store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                              sequence: { ...att.sequence!, start: Math.max(0, Math.round(start)) },
+                            })
+                          }
+                        />
+                        <NumInput
+                          label="Digits"
+                          value={att.sequence.digits ?? 2}
+                          onChange={(digits) =>
+                            store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                              sequence: { ...att.sequence!, digits: Math.max(0, Math.round(digits)) },
+                            })
+                          }
+                        />
+                        <NumInput
+                          label="Setup"
+                          value={att.sequence.setup ?? 0}
+                          onChange={(setup) =>
+                            store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                              sequence: { ...att.sequence!, setup: Math.max(0, Math.round(setup)) },
+                            })
+                          }
+                        />
+                      </div>
+                      {store.mode === 'animate' && (
+                        <button
+                          onClick={() =>
+                            store.upsertSequenceKey(sel.skin, sel.slot, sel.name, 'loop', 0, 1 / 12)
+                          }
+                          className="w-full spine-btn text-spine-key text-[10px]"
+                        >
+                          Key Sequence (Loop 12fps)
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
             </>
           )}

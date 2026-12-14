@@ -12,6 +12,7 @@ type Channel = 'rotate' | 'translateX' | 'translateY' | 'scaleX' | 'scaleY' | 's
 export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
   const [channel, setChannel] = useState<Channel>('rotate');
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [copiedCurveNorm, setCopiedCurveNorm] = useState<number[] | 'stepped' | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragHandleRef = useRef<{ keyIdx: number; handle: 1 | 2 } | null>(null);
   const dragKeyValueRef = useRef<{ keyIdx: number; time: number } | null>(null);
@@ -254,6 +255,61 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
           </button>
           <button onClick={() => applyPreset('easeInOut')} className="spine-btn text-[10px]">
             S-Curve
+          </button>
+          <div className="h-3.5 w-px bg-spine-borderLight mx-0.5" />
+          <button
+            onClick={() => {
+              const k0 = keys[selectedIdx];
+              const k1 = keys[selectedIdx + 1];
+              if (!k0 || !k1) return;
+              if (k0.curve === 'stepped') {
+                setCopiedCurveNorm('stepped');
+              } else if (Array.isArray(k0.curve) && k0.curve.length >= 4) {
+                const dt = k1.time - k0.time || 1;
+                const dv = k1.value - k0.value || 1;
+                setCopiedCurveNorm([
+                  (k0.curve[0] - k0.time) / dt,
+                  (k0.curve[1] - k0.value) / dv,
+                  (k0.curve[2] - k0.time) / dt,
+                  (k0.curve[3] - k0.value) / dv,
+                ]);
+              }
+            }}
+            className="spine-btn text-[10px] text-cyan-300"
+            title="複製目前區段貝茲曲線 (Copy Curve)"
+          >
+            Copy
+          </button>
+          <button
+            disabled={!copiedCurveNorm}
+            onClick={() => {
+              const k0 = keys[selectedIdx];
+              const k1 = keys[selectedIdx + 1];
+              if (!k0 || !k1 || !boneName || !copiedCurveNorm) return;
+              if (copiedCurveNorm === 'stepped') {
+                store.setKeyframeCurve(
+                  { category: 'bone', targetName: boneName, property: propName, time: k0.time },
+                  'stepped'
+                );
+              } else {
+                const dt = k1.time - k0.time;
+                const dv = k1.value - k0.value;
+                const seg4 = [
+                  round2(k0.time + copiedCurveNorm[0] * dt),
+                  round2(k0.value + copiedCurveNorm[1] * dv),
+                  round2(k0.time + copiedCurveNorm[2] * dt),
+                  round2(k0.value + copiedCurveNorm[3] * dv),
+                ];
+                store.setKeyframeCurve(
+                  { category: 'bone', targetName: boneName, property: propName, time: k0.time },
+                  packCurve(k0, k1, seg4)
+                );
+              }
+            }}
+            className="spine-btn text-[10px] text-amber-300 disabled:opacity-40"
+            title="貼上貝茲曲線到目前區段 (Paste Curve)"
+          >
+            Paste
           </button>
         </div>
       </div>

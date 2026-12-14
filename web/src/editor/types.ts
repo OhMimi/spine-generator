@@ -58,6 +58,13 @@ export type AttachmentType =
   | 'clipping'
   | 'point';
 
+export interface SpineSequence {
+  count: number;
+  start?: number;
+  digits?: number;
+  setup?: number;
+}
+
 export interface SpineAttachment {
   type?: AttachmentType;
   name?: string;
@@ -70,6 +77,7 @@ export interface SpineAttachment {
   width?: number;
   height?: number;
   color?: string;
+  sequence?: SpineSequence;
   // Mesh / LinkedMesh
   uvs?: number[];
   triangles?: number[];
@@ -202,7 +210,24 @@ export interface SpineAnimation {
   transform?: Record<string, Array<{ time?: number; mixRotate?: number; mixX?: number; mixY?: number; mixScaleX?: number; mixScaleY?: number; mixShearY?: number; curve?: CurveValue }>>;
   path?: Record<string, Record<string, Array<Record<string, any>>>>;
   physics?: Record<string, Record<string, Array<Record<string, any>>>>;
-  attachments?: Record<string, Record<string, Record<string, { deform?: Array<{ time?: number; offset?: number; vertices?: number[]; curve?: CurveValue }> }>>>;
+  attachments?: Record<
+    string,
+    Record<
+      string,
+      Record<
+        string,
+        {
+          deform?: Array<{ time?: number; offset?: number; vertices?: number[]; curve?: CurveValue }>;
+          sequence?: Array<{
+            time?: number;
+            mode?: 'hold' | 'once' | 'loop' | 'pingpong' | 'onceReverse' | 'loopReverse' | 'pingpongReverse';
+            index?: number;
+            delay?: number;
+          }>;
+        }
+      >
+    >
+  >;
   drawOrder?: Array<{ time?: number; offsets?: Array<{ slot: string; offset: number }> }>;
   events?: Array<{ time?: number; name: string; int?: number; float?: number; string?: string; volume?: number; balance?: number }>;
 }
