@@ -137,6 +137,12 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'Space' && store.mode === 'animate') {
+        e.preventDefault();
+        store.setPlaying(!store.playing);
+        return;
+      }
+
       switch (e.key.toLowerCase()) {
         case 'p':
           store.setTool('pose');

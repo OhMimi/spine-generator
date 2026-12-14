@@ -854,6 +854,33 @@ export const Viewport: React.FC<ViewportProps> = ({
     return null;
   };
 
+  const findAttachmentAtWorld = (wx: number, wy: number): { skin: string; slot: string; name: string } | null => {
+    const { skeleton } = runtimeRef.current;
+    if (!skeleton || !store.selectability.images) return null;
+    const activeSkinObj =
+      store.skeletonData.skins.find((sk) => sk.name === store.activeSkin) ||
+      store.skeletonData.skins[0];
+    if (!activeSkinObj) return null;
+    // Reverse draw order so topmost image is picked first
+    for (let i = skeleton.drawOrder.length - 1; i >= 0; i--) {
+      const slot = skeleton.drawOrder[i];
+      if (store.hiddenNodes.has(`slot:${slot.data.name}`)) continue;
+      const attName = slot.data.attachmentName;
+      if (!attName) continue;
+      const attDef = activeSkinObj.attachments?.[slot.data.name]?.[attName];
+      if (!attDef) continue;
+      const hw = (attDef.width ?? 80) / 2;
+      const hh = (attDef.height ?? 80) / 2;
+      const bone = slot.bone;
+      const cx = bone.worldX + bone.a * (attDef.x ?? 0) + bone.b * (attDef.y ?? 0);
+      const cy = bone.worldY + bone.c * (attDef.x ?? 0) + bone.d * (attDef.y ?? 0);
+      if (Math.abs(wx - cx) <= hw && Math.abs(wy - cy) <= hh) {
+        return { skin: activeSkinObj.name, slot: slot.data.name, name: attName };
+      }
+    }
+    return null;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
@@ -1032,8 +1059,15 @@ export const Viewport: React.FC<ViewportProps> = ({
       return;
     }
 
-    // Check bone hit
+    // Check bone hit (or fallback to image/attachment selection when selectability.images is on)
     const hitBone = findBoneAtWorld(world.x, world.y);
+    if (!hitBone && store.selectability.images) {
+      const hitAtt = findAttachmentAtWorld(world.x, world.y);
+      if (hitAtt) {
+        store.setSelection({ type: 'attachment', ...hitAtt });
+        return;
+      }
+    }
     let activeBoneName =
       hitBone || (store.selection?.type === 'bone' ? store.selection.name : null);
     if (hitBone) {
