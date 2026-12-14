@@ -1,7 +1,20 @@
-import { readPsd, Layer } from 'ag-psd';
+import { initializeCanvas, Layer, readPsd } from 'ag-psd';
 import sharp from 'sharp';
 import { packSpineAtlas } from './atlas.js';
 import { PartImage, Spine42SkeletonJSON } from '../types.js';
+
+// Register lightweight headless ImageData factory so ag-psd works in Node.js without node-canvas
+initializeCanvas(
+  () => {
+    throw new Error('Canvas not needed when useImageData is enabled');
+  },
+  (width: number, height: number) =>
+    ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4),
+    }) as any
+);
 
 interface ExtractedLayer {
   name: string;
