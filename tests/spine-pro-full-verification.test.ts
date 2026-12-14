@@ -11,12 +11,14 @@ import {
   AtlasAttachmentLoader,
   Physics,
   Skeleton,
+  SkeletonBinary,
   SkeletonJson,
   Skin,
   Texture,
   TextureAtlas,
 } from '../web/node_modules/@esotericsoftware/spine-canvas/dist/index.js';
 import { createApp } from '../src/server/index.js';
+import { exportSpine42Binary } from '../src/core/spine/binaryExporter.js';
 import {
   applyWeightsBrush,
   computeAutoWeights,
@@ -25,9 +27,11 @@ import {
   convertRegionToMesh,
   decodeMeshVertices,
   delaunayTriangulate,
+  deleteMeshVertex,
   isMeshWeighted,
   sampleCurveSegment,
   solveTwoBoneIK,
+  weldMeshVertices,
 } from '../web/src/editor/spineMath.js';
 import { SpineSkeletonData } from '../web/src/editor/types.js';
 
@@ -75,6 +79,22 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
         expect(idx).toBeGreaterThanOrEqual(0);
         expect(idx).toBeLessThan(pts.length);
       }
+
+      // Verify deleteMeshVertex removes 1 vertex and re-triangulates
+      const afterDel = deleteMeshVertex(mesh, 15);
+      expect(afterDel).not.toBeNull();
+      expect(afterDel!.uvs!.length).toBe(30); // 15 vertices * 2
+      expect(afterDel!.triangles!.length).toBeGreaterThanOrEqual(3);
+
+      // Verify weldMeshVertices merges close vertices
+      const dupMesh = {
+        ...mesh,
+        uvs: [...mesh.uvs!, mesh.uvs![0], mesh.uvs![1]],
+        vertices: [...mesh.vertices!, mesh.vertices![0] + 2, mesh.vertices![1] + 2],
+      };
+      const welded = weldMeshVertices(dupMesh, 10);
+      expect(welded).not.toBeNull();
+      expect(welded!.uvs!.length).toBeLessThan(dupMesh.uvs.length);
     });
 
     it('computes normalized Auto Weights and applies Weights Brush strokes', () => {
@@ -175,6 +195,7 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
       const world = computeBoneWorldTransforms(bones);
       const baseMesh = convertRegionToMesh({ type: 'region', path: 'torso', width: 80, height: 100 }, 2, 2);
       const weightedVerts = computeAutoWeights(baseMesh, [1, 2], 'hip', bones, world);
+      const unweightedMesh = convertRegionToMesh({ type: 'region', path: 'cape', width: 60, height: 90 }, 2, 2);
 
       const skeletonJsonData: SpineSkeletonData = {
         skeleton: {
@@ -273,6 +294,7 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
               },
               cape_slot: {
                 cape_region: { type: 'region', path: 'cape', x: 0, y: 0, width: 60, height: 90 },
+                cape_ffd: unweightedMesh,
               },
               path_slot: {
                 motion_path: {
@@ -349,6 +371,12 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
               },
             },
             slots: {
+              torso_slot: {
+                rgba2: [
+                  { time: 0, light: 'ffffffff', dark: '000000' },
+                  { time: 0.5, light: 'ffeeccff', dark: '221100' },
+                ],
+              },
               cape_slot: {
                 rgba: [
                   { time: 0, color: 'ffffffff' },
@@ -357,6 +385,23 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
                 ],
               },
             },
+            attachments: {
+              default: {
+                cape_slot: {
+                  cape_ffd: {
+                    deform: [
+                      { time: 0, offset: 0, vertices: [0, 0, 0, 0] },
+                      { time: 0.5, offset: 0, vertices: [8, -4, -6, 5] },
+                      { time: 1.0, offset: 0, vertices: [0, 0, 0, 0] },
+                    ],
+                  },
+                },
+              },
+            },
+            drawOrder: [
+              { time: 0, offsets: [] },
+              { time: 0.5, offsets: [{ slot: 'torso_slot', offset: 1 }] },
+            ],
             ik: {
               arm_ik: [
                 { time: 0, mix: 1, softness: 4, bendPositive: true },
@@ -448,7 +493,47 @@ describe('Spine 4.2 Professional — Official Runtime & Full Feature Verificatio
       expect(metrics.physics).toBe(1);
       expect(metrics.clippingCount).toBe(1);
       expect(metrics.weightedMeshCount).toBe(1);
-      expect(metrics.meshCount).toBe(2); // torso_mesh + torso_linked
+      expect(metrics.meshCount).toBe(3); // torso_mesh + cape_ffd + torso_linked
+
+      // ALSO verify 100% official Spine 4.2 SkeletonBinary (.skel) round-trip!
+      const skelBinaryBuf = exportSpine42Binary(skeletonJsonData as any);
+      const binaryParser = new SkeletonBinary(loader);
+      const binaryRuntimeData = binaryParser.readSkeletonData(new Uint8Array(skelBinaryBuf));
+
+      expect(binaryRuntimeData.bones.length).toBe(runtimeData.bones.length);
+      expect(binaryRuntimeData.slots.length).toBe(runtimeData.slots.length);
+      expect(binaryRuntimeData.ikConstraints.length).toBe(1);
+      expect(binaryRuntimeData.transformConstraints.length).toBe(1);
+      expect(binaryRuntimeData.pathConstraints.length).toBe(1);
+      expect(binaryRuntimeData.physicsConstraints.length).toBe(1);
+      expect(binaryRuntimeData.skins.length).toBe(2);
+      expect(binaryRuntimeData.events.length).toBe(1);
+      expect(binaryRuntimeData.animations.length).toBe(1);
+
+      // Simulate binary-loaded skeleton across 15 frames with Physics + IK + Deform + DrawOrder + Events
+      const binSkeleton = new Skeleton(binaryRuntimeData);
+      const binCombined = new Skin('bin_combined');
+      binCombined.addSkin(binaryRuntimeData.defaultSkin!);
+      binCombined.addSkin(binaryRuntimeData.findSkin('gold_armor')!);
+      binSkeleton.setSkin(binCombined);
+      binSkeleton.setSlotsToSetupPose();
+      binSkeleton.setToSetupPose();
+
+      const binState = new AnimationState(new AnimationStateData(binaryRuntimeData));
+      binState.setAnimation(0, 'action', true);
+      const binEvents: string[] = [];
+      binState.addListener({ event: (_e, ev) => binEvents.push(ev.data.name) });
+      for (let f = 0; f < 15; f++) {
+        binState.update(1 / 30);
+        binState.apply(binSkeleton);
+        binSkeleton.update(1 / 30);
+        binSkeleton.updateWorldTransform(Physics.update);
+        for (const b of binSkeleton.bones) {
+          expect(Number.isFinite(b.worldX)).toBe(true);
+          expect(Number.isFinite(b.worldY)).toBe(true);
+        }
+      }
+      expect(binEvents).toContain('slash_sfx');
     });
   });
 

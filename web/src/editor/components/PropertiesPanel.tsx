@@ -68,6 +68,25 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
             />
           </div>
 
+          {bone.name !== 'root' && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-spine-muted w-12">Parent</span>
+              <select
+                value={bone.parent || 'root'}
+                onChange={(e) => store.reparentBone(bone.name, e.target.value)}
+                className="spine-input flex-1"
+              >
+                {store.skeletonData.bones
+                  .filter((b) => b.name !== bone.name)
+                  .map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-1.5">
             <NumInput
               label="X"

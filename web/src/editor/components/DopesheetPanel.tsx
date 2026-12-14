@@ -84,7 +84,7 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
 
     // Slot timelines
     for (const [slotName, tl] of Object.entries(anim.slots || {})) {
-      for (const prop of ['attachment', 'rgba'] as const) {
+      for (const prop of ['attachment', 'rgba', 'rgba2'] as const) {
         const arr = (tl as any)[prop];
         if (!arr || arr.length === 0) continue;
         list.push({
@@ -173,6 +173,20 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
           });
         }
       }
+    }
+
+    // Draw Order timeline
+    if (anim.drawOrder && anim.drawOrder.length > 0) {
+      list.push({
+        id: 'drawOrder:all',
+        label: 'Draw Order',
+        sublabel: 'order',
+        category: 'drawOrder',
+        targetName: 'drawOrder',
+        property: 'drawOrder',
+        color: '#fb923c',
+        times: anim.drawOrder.map((d) => d.time ?? 0),
+      });
     }
 
     // Events timeline

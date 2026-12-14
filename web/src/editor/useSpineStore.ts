@@ -445,6 +445,43 @@ export function useSpineStore() {
     [commitSkeleton]
   );
 
+  const reparentBone = useCallback(
+    (boneName: string, newParentName: string) => {
+      if (boneName === 'root' || boneName === newParentName) return;
+      commitSkeleton((draft) => {
+        // Prevent circular parentage (newParent cannot be a descendant of boneName)
+        let cur: string | undefined = newParentName;
+        while (cur) {
+          if (cur === boneName) return;
+          cur = draft.bones.find((b) => b.name === cur)?.parent;
+        }
+        const bone = draft.bones.find((b) => b.name === boneName);
+        if (!bone) return;
+
+        // Preserve world position & rotation when reparenting!
+        const world = computeBoneWorldTransforms(draft.bones);
+        const bw = world.get(boneName);
+        const npw = world.get(newParentName);
+        bone.parent = newParentName;
+        if (bw && npw) {
+          const lp = worldToLocal(npw, bw.worldX, bw.worldY);
+          bone.x = round2(lp.x);
+          bone.y = round2(lp.y);
+          bone.rotation = round2(bw.worldRotation - npw.worldRotation);
+        }
+        // Keep topological order (parent before child in bones array)
+        const pIdx = draft.bones.findIndex((b) => b.name === newParentName);
+        const bIdx = draft.bones.findIndex((b) => b.name === boneName);
+        if (bIdx < pIdx) {
+          const [moved] = draft.bones.splice(bIdx, 1);
+          const newPIdx = draft.bones.findIndex((b) => b.name === newParentName);
+          draft.bones.splice(newPIdx + 1, 0, moved);
+        }
+      });
+    },
+    [commitSkeleton]
+  );
+
   // --- Slots CRUD ---
   const addSlot = useCallback(
     (boneName?: string) => {
@@ -489,6 +526,20 @@ export function useSpineStore() {
                 arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
               }
             }
+            if (patch.dark !== undefined || (slot.dark && patch.color !== undefined)) {
+              const arr = (anim.slots[slotName].rgba2 = anim.slots[slotName].rgba2 || []);
+              const t = Math.round(currentTime * 1000) / 1000;
+              const light = patch.color ?? slot.color ?? 'ffffffff';
+              const dark = patch.dark ?? slot.dark ?? '000000';
+              const existing = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+              if (existing) {
+                existing.light = light;
+                existing.dark = dark;
+              } else {
+                arr.push({ time: t, light, dark });
+                arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+              }
+            }
           }
         }
         Object.assign(slot, patch);
@@ -504,11 +555,32 @@ export function useSpineStore() {
         if (idx < 0) return;
         const targetIdx = idx + direction;
         if (targetIdx < 0 || targetIdx >= draft.slots.length) return;
+
+        if (mode === 'animate' && activeAnimation) {
+          // Key Draw Order animation offset at currentTime
+          const anim = draft.animations[activeAnimation];
+          if (anim) {
+            anim.drawOrder = anim.drawOrder || [];
+            const t = Math.round(currentTime * 1000) / 1000;
+            const existing = anim.drawOrder.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+            if (existing) {
+              existing.offsets = existing.offsets || [];
+              const entry = existing.offsets.find((o) => o.slot === slotName);
+              if (entry) entry.offset += direction;
+              else existing.offsets.push({ slot: slotName, offset: direction });
+            } else {
+              anim.drawOrder.push({ time: t, offsets: [{ slot: slotName, offset: direction }] });
+              anim.drawOrder.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+            }
+          }
+          return;
+        }
+
         const [item] = draft.slots.splice(idx, 1);
         draft.slots.splice(targetIdx, 0, item);
       });
     },
-    [commitSkeleton]
+    [mode, activeAnimation, currentTime, commitSkeleton]
   );
 
   // --- Attachments CRUD & Mesh/Weights Pro Tools ---
@@ -1053,6 +1125,48 @@ export function useSpineStore() {
             item.time = snapped;
             arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
           }
+        } else if (key.category === 'ik' && anim.ik?.[key.targetName]) {
+          const arr = anim.ik[key.targetName];
+          const item = arr.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item) {
+            item.time = snapped;
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (key.category === 'transform' && anim.transform?.[key.targetName]) {
+          const arr = anim.transform[key.targetName];
+          const item = arr.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item) {
+            item.time = snapped;
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (key.category === 'path' && anim.path?.[key.targetName]?.[key.property]) {
+          const arr = anim.path[key.targetName][key.property];
+          const item = arr.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item) {
+            item.time = snapped;
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (key.category === 'physics' && anim.physics?.[key.targetName]?.[key.property]) {
+          const arr = anim.physics[key.targetName][key.property];
+          const item = arr.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item) {
+            item.time = snapped;
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (key.category === 'deform') {
+          const [skn, sln, attn] = key.targetName.split(':');
+          const arr = anim.attachments?.[skn]?.[sln]?.[attn]?.deform;
+          const item = arr?.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item && arr) {
+            item.time = snapped;
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (key.category === 'drawOrder' && anim.drawOrder) {
+          const item = anim.drawOrder.find((k) => Math.abs((k.time ?? 0) - key.time) < 0.005);
+          if (item) {
+            item.time = snapped;
+            anim.drawOrder.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
         } else if (key.category === 'event' && anim.events) {
           const item = anim.events.find(
             (k) => k.name === key.targetName && Math.abs((k.time ?? 0) - key.time) < 0.005
@@ -1090,6 +1204,34 @@ export function useSpineStore() {
               );
               if (tl[key.property].length === 0) delete tl[key.property];
             }
+          } else if (key.category === 'ik' && anim.ik?.[key.targetName]) {
+            anim.ik[key.targetName] = anim.ik[key.targetName].filter(
+              (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+            );
+          } else if (key.category === 'transform' && anim.transform?.[key.targetName]) {
+            anim.transform[key.targetName] = anim.transform[key.targetName].filter(
+              (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+            );
+          } else if (key.category === 'path' && anim.path?.[key.targetName]?.[key.property]) {
+            anim.path[key.targetName][key.property] = anim.path[key.targetName][key.property].filter(
+              (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+            );
+          } else if (key.category === 'physics' && anim.physics?.[key.targetName]?.[key.property]) {
+            anim.physics[key.targetName][key.property] = anim.physics[key.targetName][key.property].filter(
+              (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+            );
+          } else if (key.category === 'deform') {
+            const [skn, sln, attn] = key.targetName.split(':');
+            const attTl = anim.attachments?.[skn]?.[sln]?.[attn];
+            if (attTl?.deform) {
+              attTl.deform = attTl.deform.filter(
+                (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+              );
+            }
+          } else if (key.category === 'drawOrder' && anim.drawOrder) {
+            anim.drawOrder = anim.drawOrder.filter(
+              (k) => Math.abs((k.time ?? 0) - key.time) >= 0.005
+            );
           } else if (key.category === 'event' && anim.events) {
             anim.events = anim.events.filter(
               (k) => !(k.name === key.targetName && Math.abs((k.time ?? 0) - key.time) < 0.005)
@@ -1568,6 +1710,7 @@ export function useSpineStore() {
     addBone,
     updateBone,
     deleteBone,
+    reparentBone,
     addSlot,
     updateSlot,
     reorderSlot,

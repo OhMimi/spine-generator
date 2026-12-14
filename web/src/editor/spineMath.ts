@@ -947,3 +947,76 @@ export function applyWeightsBrush(
   return encodeMeshVertices(decoded, true, slotBoneName, boneWorld);
 }
 
+/**
+ * Deletes a vertex from an unweighted mesh attachment and re-triangulates via Delaunay.
+ */
+export function deleteMeshVertex(att: SpineAttachment, vertexIndex: number): SpineAttachment | null {
+  if (!att.uvs || !att.vertices || isMeshWeighted(att)) return null;
+  const count = Math.floor(att.uvs.length / 2);
+  if (count <= 3 || vertexIndex < 0 || vertexIndex >= count) return null;
+
+  const newUvs: number[] = [];
+  const newVerts: number[] = [];
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < count; i++) {
+    if (i === vertexIndex) continue;
+    newUvs.push(att.uvs[i * 2], att.uvs[i * 2 + 1]);
+    const vx = att.vertices[i * 2];
+    const vy = att.vertices[i * 2 + 1];
+    newVerts.push(vx, vy);
+    pts.push({ x: vx, y: vy });
+  }
+  const triangles = delaunayTriangulate(pts);
+  const hull = Math.min(att.hull ?? pts.length, pts.length);
+  return {
+    ...att,
+    uvs: newUvs,
+    vertices: newVerts,
+    triangles: triangles.length >= 3 ? triangles : att.triangles,
+    hull,
+  };
+}
+
+/**
+ * Spine Pro Mesh Weld: merges unweighted mesh vertices closer than `tolerance` pixels
+ * and re-triangulates via Delaunay.
+ */
+export function weldMeshVertices(att: SpineAttachment, tolerance = 12): SpineAttachment | null {
+  if (!att.uvs || !att.vertices || isMeshWeighted(att)) return null;
+  const count = Math.floor(att.uvs.length / 2);
+  if (count <= 3) return null;
+
+  const kept: Array<{ u: number; v: number; x: number; y: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const x = att.vertices[i * 2];
+    const y = att.vertices[i * 2 + 1];
+    const u = att.uvs[i * 2];
+    const v = att.uvs[i * 2 + 1];
+    const near = kept.find((p) => Math.hypot(p.x - x, p.y - y) <= tolerance);
+    if (near) {
+      near.x = round2((near.x + x) / 2);
+      near.y = round2((near.y + y) / 2);
+      near.u = round2((near.u + u) / 2);
+      near.v = round2((near.v + v) / 2);
+    } else {
+      kept.push({ u, v, x, y });
+    }
+  }
+  if (kept.length < 3 || kept.length === count) return null;
+
+  const newUvs: number[] = [];
+  const newVerts: number[] = [];
+  for (const p of kept) {
+    newUvs.push(p.u, p.v);
+    newVerts.push(p.x, p.y);
+  }
+  const triangles = delaunayTriangulate(kept.map((p) => ({ x: p.x, y: p.y })));
+  return {
+    ...att,
+    uvs: newUvs,
+    vertices: newVerts,
+    triangles: triangles.length >= 3 ? triangles : att.triangles,
+    hull: Math.min(att.hull ?? kept.length, kept.length),
+  };
+}
+

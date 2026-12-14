@@ -18,6 +18,7 @@ import {
   getMeshBoundBoneIndices,
   isMeshWeighted,
   traceImageToMesh,
+  weldMeshVertices,
 } from '../spineMath';
 
 interface ViewProps {
@@ -253,6 +254,24 @@ export const MeshesView: React.FC<ViewProps> = ({ store, asset }) => {
           className="spine-btn text-spine-key"
         >
           Delaunay Triangulate (重新三角化)
+        </button>
+
+        <button
+          onClick={() => {
+            const welded = weldMeshVertices(selAtt.att, 14);
+            if (welded) {
+              store.updateAttachment(selAtt.skin, selAtt.slot, selAtt.name, {
+                uvs: welded.uvs,
+                vertices: welded.vertices,
+                triangles: welded.triangles,
+                hull: welded.hull,
+              });
+            }
+          }}
+          className="spine-btn text-amber-300"
+          title="Weld (合併相鄰過近的網格頂點)"
+        >
+          Weld (合併頂點)
         </button>
 
         <button
@@ -659,24 +678,50 @@ export const SkinsView: React.FC<ViewProps> = ({ store, asset }) => {
         </div>
 
         {activeSkinObj && activeSkinObj.name !== 'default' && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-spine-muted font-semibold">Skin Bones ({activeSkinObj.name}):</span>
-            {store.skeletonData.bones.slice(1, 8).map((b) => {
-              const inc = (activeSkinObj.bones || []).includes(b.name);
-              return (
-                <button
-                  key={b.name}
-                  onClick={() => store.toggleSkinBone(activeSkinObj.name, b.name)}
-                  className={`px-1.5 py-0.5 rounded-sm border ${
-                    inc
-                      ? 'bg-spine-setup/30 border-spine-setup text-white'
-                      : 'bg-spine-input border-spine-border text-spine-muted'
-                  }`}
-                >
-                  {b.name}
-                </button>
-              );
-            })}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-spine-muted font-semibold">Skin Bones ({activeSkinObj.name}):</span>
+              {store.skeletonData.bones.slice(1, 8).map((b) => {
+                const inc = (activeSkinObj.bones || []).includes(b.name);
+                return (
+                  <button
+                    key={b.name}
+                    onClick={() => store.toggleSkinBone(activeSkinObj.name, b.name)}
+                    className={`px-1.5 py-0.5 rounded-sm border ${
+                      inc
+                        ? 'bg-spine-setup/30 border-spine-setup text-white'
+                        : 'bg-spine-input border-spine-border text-spine-muted'
+                    }`}
+                  >
+                    {b.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-spine-muted font-semibold">Skin Constraints:</span>
+              {[
+                ...(store.skeletonData.ik || []).map((c) => ({ type: 'ik' as const, name: c.name })),
+                ...(store.skeletonData.transform || []).map((c) => ({ type: 'transform' as const, name: c.name })),
+                ...(store.skeletonData.path || []).map((c) => ({ type: 'path' as const, name: c.name })),
+                ...(store.skeletonData.physics || []).map((c) => ({ type: 'physics' as const, name: c.name })),
+              ].map((c) => {
+                const inc = (activeSkinObj[c.type] || []).includes(c.name);
+                return (
+                  <button
+                    key={`${c.type}:${c.name}`}
+                    onClick={() => store.toggleSkinConstraint(activeSkinObj.name, c.type, c.name)}
+                    className={`px-1.5 py-0.5 rounded-sm border ${
+                      inc
+                        ? 'bg-amber-500/30 border-amber-400 text-white'
+                        : 'bg-spine-input border-spine-border text-spine-muted'
+                    }`}
+                  >
+                    [{c.type.toUpperCase()}] {c.name}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

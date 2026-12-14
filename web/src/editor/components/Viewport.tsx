@@ -19,6 +19,7 @@ import {
   computeBoneWorldTransforms,
   decodeMeshVertices,
   delaunayTriangulate,
+  deleteMeshVertex,
   encodeMeshVertices,
   getAnimationDuration,
   isMeshWeighted,
@@ -988,6 +989,18 @@ export const Viewport: React.FC<ViewportProps> = ({
           (v) => Math.hypot(v.worldX - world.x, v.worldY - world.y) <= hitR
         );
         if (hitIdx >= 0) {
+          if (store.meshEdit.mode === 'delete') {
+            const updated = deleteMeshVertex(att, hitIdx);
+            if (updated) {
+              store.updateAttachment(sel.skin, sel.slot, sel.name, {
+                uvs: updated.uvs,
+                vertices: updated.vertices,
+                triangles: updated.triangles,
+                hull: updated.hull,
+              });
+            }
+            return;
+          }
           store.snapshotBeforeDrag();
           dragRef.current = {
             kind: 'meshVertex',
@@ -1228,9 +1241,22 @@ export const Viewport: React.FC<ViewportProps> = ({
         if (deltaDeg < -180) deltaDeg += 360;
         store.updateBone(d.boneName, { rotation: round2(d.initialVal.rotation + deltaDeg) }, true);
       } else if (d.kind === 'translate') {
+        // Transform world delta through parent's inverse matrix so cursor tracks 1:1 in Local/Parent/World space
+        const boneDef = store.skeletonData.bones.find((b) => b.name === d.boneName);
+        const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+        const parentT = boneDef?.parent ? boneWorld.get(boneDef.parent) : undefined;
+        let localDx = dx;
+        let localDy = dy;
+        if (parentT) {
+          const det = parentT.a * parentT.d - parentT.b * parentT.c;
+          if (Math.abs(det) > 1e-8) {
+            localDx = (dx * parentT.d - dy * parentT.b) / det;
+            localDy = (dy * parentT.a - dx * parentT.c) / det;
+          }
+        }
         store.updateBone(
           d.boneName,
-          { x: round2(d.initialVal.x + dx), y: round2(d.initialVal.y + dy) },
+          { x: round2(d.initialVal.x + localDx), y: round2(d.initialVal.y + localDy) },
           true
         );
       } else if (d.kind === 'scale') {
