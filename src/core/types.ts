@@ -113,12 +113,18 @@ export interface Spine42Bone {
   name: string;
   parent?: string;
   length?: number;
+  transform?: 'normal' | 'onlyTranslation' | 'noRotationOrReflection' | 'noScale' | 'noScaleOrReflection';
+  inherit?: 'normal' | 'onlyTranslation' | 'noRotationOrReflection' | 'noScale' | 'noScaleOrReflection';
+  skin?: boolean;
   x?: number;
   y?: number;
   rotation?: number;
   scaleX?: number;
   scaleY?: number;
+  shearX?: number;
+  shearY?: number;
   color?: string;
+  icon?: string;
 }
 
 export interface Spine42Slot {
@@ -126,28 +132,143 @@ export interface Spine42Slot {
   bone: string;
   attachment?: string;
   color?: string;
+  dark?: string;
+  blend?: 'normal' | 'additive' | 'multiply' | 'screen';
 }
 
 export interface Spine42Attachment {
-  type?: 'region';
+  type?: 'region' | 'mesh' | 'linkedmesh' | 'boundingbox' | 'path' | 'clipping' | 'point';
+  name?: string;
+  path?: string;
   x?: number;
   y?: number;
   rotation?: number;
   scaleX?: number;
   scaleY?: number;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
+  color?: string;
+  // Mesh / LinkedMesh
+  uvs?: number[];
+  triangles?: number[];
+  vertices?: number[];
+  hull?: number;
+  edges?: number[];
+  skin?: string;
+  parent?: string;
+  timelines?: boolean;
+  // Path / BoundingBox / Clipping
+  vertexCount?: number;
+  closed?: boolean;
+  constantSpeed?: boolean;
+  lengths?: number[];
+  end?: string;
 }
 
 export interface Spine42Skin {
   name: string;
+  bones?: string[];
+  ik?: string[];
+  transform?: string[];
+  path?: string[];
+  physics?: string[];
   attachments: Record<string, Record<string, Spine42Attachment>>;
+}
+
+export interface Spine42IkConstraint {
+  name: string;
+  order?: number;
+  skin?: boolean;
+  bones: string[];
+  target: string;
+  mix?: number;
+  softness?: number;
+  bendPositive?: boolean;
+  compress?: boolean;
+  stretch?: boolean;
+  uniform?: boolean;
+}
+
+export interface Spine42TransformConstraint {
+  name: string;
+  order?: number;
+  skin?: boolean;
+  bones: string[];
+  target: string;
+  rotation?: number;
+  x?: number;
+  y?: number;
+  scaleX?: number;
+  scaleY?: number;
+  shearY?: number;
+  mixRotate?: number;
+  mixX?: number;
+  mixY?: number;
+  mixScaleX?: number;
+  mixScaleY?: number;
+  mixShearY?: number;
+  local?: boolean;
+  relative?: boolean;
+}
+
+export interface Spine42PathConstraint {
+  name: string;
+  order?: number;
+  skin?: boolean;
+  bones: string[];
+  target: string;
+  positionMode?: 'fixed' | 'percent';
+  spacingMode?: 'length' | 'fixed' | 'percent' | 'proportional';
+  rotateMode?: 'tangent' | 'chain' | 'chainScale';
+  rotation?: number;
+  position?: number;
+  spacing?: number;
+  mixRotate?: number;
+  mixX?: number;
+  mixY?: number;
+}
+
+export interface Spine42PhysicsConstraint {
+  name: string;
+  order?: number;
+  skin?: boolean;
+  bone: string;
+  x?: number;
+  y?: number;
+  rotate?: number;
+  scaleX?: number;
+  shearX?: number;
+  limit?: number;
+  fps?: number;
+  inertia?: number;
+  strength?: number;
+  damping?: number;
+  mass?: number;
+  wind?: number;
+  gravity?: number;
+  mix?: number;
+  inertiaGlobal?: boolean;
+  strengthGlobal?: boolean;
+  dampingGlobal?: boolean;
+  massGlobal?: boolean;
+  windGlobal?: boolean;
+  gravityGlobal?: boolean;
+  mixGlobal?: boolean;
+}
+
+export interface Spine42EventData {
+  int?: number;
+  float?: number;
+  string?: string;
+  audio?: string;
+  volume?: number;
+  balance?: number;
 }
 
 export interface Spine42RotateKey {
   time?: number;
   value?: number;
-  curve?: 'stepped' | [number, number, number, number];
+  curve?: 'stepped' | number[];
 }
 
 export interface Spine42TranslateKey {
@@ -164,14 +285,45 @@ export interface Spine42ScaleKey {
   curve?: 'stepped' | number[];
 }
 
+export interface Spine42ShearKey {
+  time?: number;
+  x?: number;
+  y?: number;
+  curve?: 'stepped' | number[];
+}
+
 export interface Spine42BoneTimeline {
   rotate?: Spine42RotateKey[];
   translate?: Spine42TranslateKey[];
+  translatex?: Spine42RotateKey[];
+  translatey?: Spine42RotateKey[];
   scale?: Spine42ScaleKey[];
+  scalex?: Spine42RotateKey[];
+  scaley?: Spine42RotateKey[];
+  shear?: Spine42ShearKey[];
+  shearx?: Spine42RotateKey[];
+  sheary?: Spine42RotateKey[];
+}
+
+export interface Spine42SlotTimeline {
+  attachment?: Array<{ time?: number; name?: string | null }>;
+  rgba?: Array<{ time?: number; color: string; curve?: 'stepped' | number[] }>;
+  rgb?: Array<{ time?: number; color: string; curve?: 'stepped' | number[] }>;
+  alpha?: Array<{ time?: number; value: number; curve?: 'stepped' | number[] }>;
+  rgba2?: Array<{ time?: number; light: string; dark: string; curve?: 'stepped' | number[] }>;
+  rgb2?: Array<{ time?: number; light: string; dark: string; curve?: 'stepped' | number[] }>;
 }
 
 export interface Spine42Animation {
   bones?: Record<string, Spine42BoneTimeline>;
+  slots?: Record<string, Spine42SlotTimeline>;
+  ik?: Record<string, Array<{ time?: number; mix?: number; softness?: number; bendPositive?: boolean; compress?: boolean; stretch?: boolean; curve?: 'stepped' | number[] }>>;
+  transform?: Record<string, Array<{ time?: number; mixRotate?: number; mixX?: number; mixY?: number; mixScaleX?: number; mixScaleY?: number; mixShearY?: number; curve?: 'stepped' | number[] }>>;
+  path?: Record<string, Record<string, Array<Record<string, any>>>>;
+  physics?: Record<string, Record<string, Array<Record<string, any>>>>;
+  attachments?: Record<string, Record<string, Record<string, { deform?: Array<{ time?: number; offset?: number; vertices?: number[]; curve?: 'stepped' | number[] }> }>>>;
+  drawOrder?: Array<{ time?: number; offsets?: Array<{ slot: string; offset: number }> }>;
+  events?: Array<{ time?: number; name: string; int?: number; float?: number; string?: string; volume?: number; balance?: number }>;
 }
 
 export interface Spine42SkeletonJSON {
@@ -182,12 +334,18 @@ export interface Spine42SkeletonJSON {
     y: number;
     width: number;
     height: number;
+    fps?: number;
     images: string;
     audio: string;
   };
   bones: Spine42Bone[];
   slots: Spine42Slot[];
+  ik?: Spine42IkConstraint[];
+  transform?: Spine42TransformConstraint[];
+  path?: Spine42PathConstraint[];
+  physics?: Spine42PhysicsConstraint[];
   skins: Spine42Skin[];
+  events?: Record<string, Spine42EventData>;
   animations: Record<string, Spine42Animation>;
 }
 

@@ -4,12 +4,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
+import JSZip from 'jszip';
 import multer from 'multer';
+import sharp from 'sharp';
+import { packSpineAtlas } from '../core/image/atlas.js';
 import { SpineGeneratorPipeline } from '../core/pipeline.js';
 import {
   AIProviderName,
   ArtStyle,
   AssetCategory,
+  PartImage,
   ProviderConfig,
 } from '../core/types.js';
 
@@ -207,6 +211,161 @@ export function createApp(outputDir = OUTPUT_DIR) {
 
   // Safe asset file serving
   const safeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, '');
+
+  async function rebuildAssetZip(dir: string, assetName: string) {
+    const zip = new JSZip();
+    const jsonStr = await fs.readFile(path.join(dir, 'skeleton.json'), 'utf-8');
+    const atlasStr = await fs.readFile(path.join(dir, 'skeleton.atlas'), 'utf-8');
+    const atlasPng = await fs.readFile(path.join(dir, 'skeleton.png'));
+    zip.file('skeleton.json', jsonStr);
+    zip.file('skeleton.atlas', atlasStr);
+    zip.file('skeleton.png', atlasPng);
+
+    const imagesDir = path.join(dir, 'images');
+    try {
+      const imgs = await fs.readdir(imagesDir);
+      const imgFolder = zip.folder('images');
+      if (imgFolder) {
+        for (const f of imgs) {
+          if (f.endsWith('.png')) {
+            imgFolder.file(f, await fs.readFile(path.join(imagesDir, f)));
+          }
+        }
+      }
+    } catch {
+      // no images folder
+    }
+
+    const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const existingFiles = await fs.readdir(dir);
+    const existingZip = existingFiles.find((f) => f.endsWith('.zip'));
+    const zipFilename = existingZip || `${assetName || 'spine_asset'}_spine42.zip`;
+    await fs.writeFile(path.join(dir, zipFilename), zipBuffer);
+    return zipFilename;
+  }
+
+  // Save edited Spine 4.2 skeleton.json back to disk & rebuild ZIP
+  app.put('/api/assets/:id/skeleton', async (req, res) => {
+    try {
+      const id = safeId(req.params.id);
+      const dir = path.join(outputDir, id);
+      const skeletonJson = req.body;
+      if (!skeletonJson || !Array.isArray(skeletonJson.bones)) {
+        res.status(400).json({ error: '無效的 Spine 4.2 skeleton.json 資料' });
+        return;
+      }
+
+      await fs.writeFile(
+        path.join(dir, 'skeleton.json'),
+        JSON.stringify(skeletonJson, null, 2),
+        'utf-8'
+      );
+
+      let assetName = id;
+      const metaPath = path.join(dir, 'metadata.json');
+      try {
+        const meta = JSON.parse(await fs.readFile(metaPath, 'utf-8'));
+        assetName = meta.name || id;
+        meta.animations = Object.keys(skeletonJson.animations || {});
+        meta.updatedAt = new Date().toISOString();
+        await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf-8');
+      } catch {
+        // ignore missing metadata
+      }
+
+      await rebuildAssetZip(dir, assetName);
+      res.json({ ok: true, id, animations: Object.keys(skeletonJson.animations || {}) });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || '儲存 Skeleton 失敗' });
+    }
+  });
+
+  // Upload a new part image & repack texture atlas
+  app.post('/api/assets/:id/images', upload.single('image'), async (req, res) => {
+    try {
+      const id = safeId(String(req.params.id));
+      const dir = path.join(outputDir, id);
+      if (!req.file) {
+        res.status(400).json({ error: '請上傳 PNG/JPG/WebP 圖片' });
+        return;
+      }
+
+      const rawName = (req.body?.name || path.parse(req.file.originalname).name || 'part')
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      const imagesDir = path.join(dir, 'images');
+      await fs.mkdir(imagesDir, { recursive: true });
+
+      const pngBuffer = await sharp(req.file.buffer).ensureAlpha().png().toBuffer();
+      const meta = await sharp(pngBuffer).metadata();
+      await fs.writeFile(path.join(imagesDir, `${rawName}.png`), pngBuffer);
+
+      // Repack all images in images/ into skeleton.atlas + skeleton.png
+      const imgFiles = (await fs.readdir(imagesDir)).filter((f) => f.endsWith('.png'));
+      const parts: PartImage[] = [];
+      for (const f of imgFiles) {
+        const buf = await fs.readFile(path.join(imagesDir, f));
+        const m = await sharp(buf).metadata();
+        const partName = path.parse(f).name;
+        parts.push({
+          spec: {
+            id: partName,
+            name: partName,
+            role: 'accessory',
+            boneName: 'root',
+            parentBone: 'root',
+            zIndex: 0,
+            width: m.width || 64,
+            height: m.height || 64,
+            pivotX: 0.5,
+            pivotY: 0.5,
+            boneX: 0,
+            boneY: 0,
+            boneLength: 32,
+            prompt: '',
+          },
+          pngBuffer: buf,
+          width: m.width || 64,
+          height: m.height || 64,
+        });
+      }
+
+      const atlas = await packSpineAtlas(parts, 'skeleton.png');
+      await fs.writeFile(path.join(dir, 'skeleton.atlas'), atlas.atlasText, 'utf-8');
+      await fs.writeFile(path.join(dir, 'skeleton.png'), atlas.pngBuffer);
+
+      // Update metadata.json parts list
+      const metaPath = path.join(dir, 'metadata.json');
+      let assetName = id;
+      try {
+        const assetMeta = JSON.parse(await fs.readFile(metaPath, 'utf-8'));
+        assetName = assetMeta.name || id;
+        assetMeta.parts = parts.map((p) => ({
+          id: p.spec.id,
+          name: p.spec.name,
+          role: p.spec.role,
+          boneName: p.spec.boneName,
+          width: p.width,
+          height: p.height,
+        }));
+        await fs.writeFile(metaPath, JSON.stringify(assetMeta, null, 2), 'utf-8');
+      } catch {
+        // ignore
+      }
+
+      await rebuildAssetZip(dir, assetName);
+
+      res.json({
+        ok: true,
+        name: rawName,
+        width: meta.width || 64,
+        height: meta.height || 64,
+        atlasText: atlas.atlasText,
+        url: `/api/assets/${id}/images/${rawName}.png`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || '上傳圖片並重打包 Atlas 失敗' });
+    }
+  });
 
   app.get('/api/assets/:id/download', async (req, res) => {
     try {

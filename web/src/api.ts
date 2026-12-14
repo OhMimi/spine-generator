@@ -91,3 +91,30 @@ export async function listAssets(): Promise<GeneratedAssetResponse[]> {
     },
   }));
 }
+
+export async function saveSkeletonJson(assetId: string, skeletonJson: any): Promise<void> {
+  const res = await fetch(`/api/assets/${assetId}/skeleton`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(skeletonJson),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '儲存失敗');
+}
+
+export async function uploadPartImage(
+  assetId: string,
+  file: File,
+  name?: string
+): Promise<{ name: string; width: number; height: number; atlasText: string; url: string }> {
+  const fd = new FormData();
+  fd.append('image', file);
+  if (name) fd.append('name', name);
+  const res = await fetch(`/api/assets/${assetId}/images`, {
+    method: 'POST',
+    body: fd,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '圖片上傳失敗');
+  return data;
+}
