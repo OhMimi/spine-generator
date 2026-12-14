@@ -10,12 +10,19 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { GeneratedAssetResponse } from '../../api';
 import { SpineStore } from '../useSpineStore';
 import { SPINE_BONE_PALETTE } from '../types';
-import { computeSkeletonMetrics, getMeshBoundBoneIndices, isMeshWeighted } from '../spineMath';
+import {
+  computeSkeletonMetrics,
+  getMeshBoundBoneIndices,
+  isMeshWeighted,
+  traceImageToMesh,
+} from '../spineMath';
 
 interface ViewProps {
   store: SpineStore;
+  asset?: GeneratedAssetResponse | null;
 }
 
 /* =========================== 1. WEIGHTS VIEW =========================== */
@@ -64,17 +71,24 @@ export const WeightsView: React.FC<ViewProps> = ({ store }) => {
         <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
           {store.skeletonData.bones.map((bone, idx) => {
             const isBound = effectiveBones.includes(idx);
+            const isPaintTarget = store.weightsConfig.selectedBoneIndex === idx;
             const color = SPINE_BONE_PALETTE[idx % SPINE_BONE_PALETTE.length];
             return (
-              <label
+              <div
                 key={bone.name}
-                className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm cursor-pointer ${
-                  isBound ? 'bg-spine-setup/20 text-white' : 'hover:bg-white/5 text-spine-muted'
+                onClick={() => store.setWeightsConfig((w) => ({ ...w, selectedBoneIndex: idx }))}
+                className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm cursor-pointer border ${
+                  isPaintTarget
+                    ? 'bg-spine-purple/30 border-spine-purple text-white'
+                    : isBound
+                      ? 'bg-spine-setup/15 border-transparent text-white'
+                      : 'border-transparent hover:bg-white/5 text-spine-muted'
                 }`}
               >
                 <input
                   type="checkbox"
                   checked={isBound}
+                  onClick={(e) => e.stopPropagation()}
                   onChange={() => toggleBoneBind(idx)}
                 />
                 <span
@@ -82,7 +96,8 @@ export const WeightsView: React.FC<ViewProps> = ({ store }) => {
                   style={{ backgroundColor: color }}
                 />
                 <span className="truncate flex-1">{bone.name}</span>
-              </label>
+                {isPaintTarget && <span className="text-[9px] text-purple-300">Brush</span>}
+              </div>
             );
           })}
         </div>
@@ -159,6 +174,22 @@ export const WeightsView: React.FC<ViewProps> = ({ store }) => {
             <span>{Math.round(store.weightsConfig.strength * 100)}%</span>
           </label>
 
+          <label className="flex items-center gap-1.5">
+            <span className="text-spine-muted">Brush Radius</span>
+            <input
+              type="range"
+              min={10}
+              max={120}
+              step={2}
+              value={store.weightsConfig.radius}
+              onChange={(e) =>
+                store.setWeightsConfig((w) => ({ ...w, radius: Number(e.target.value) }))
+              }
+              className="w-20 accent-spine-purple"
+            />
+            <span>{store.weightsConfig.radius}px</span>
+          </label>
+
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
@@ -176,7 +207,8 @@ export const WeightsView: React.FC<ViewProps> = ({ store }) => {
 };
 
 /* =========================== 2. MESHES VIEW =========================== */
-export const MeshesView: React.FC<ViewProps> = ({ store }) => {
+export const MeshesView: React.FC<ViewProps> = ({ store, asset }) => {
+  const [tracing, setTracing] = useState(false);
   const selAtt = useMemo(() => {
     const sel = store.selection;
     if (!sel || sel.type !== 'attachment') return null;
@@ -221,6 +253,47 @@ export const MeshesView: React.FC<ViewProps> = ({ store }) => {
           className="spine-btn text-spine-key"
         >
           Delaunay Triangulate (重新三角化)
+        </button>
+
+        <button
+          disabled={tracing || !asset}
+          onClick={async () => {
+            if (!asset) return;
+            const partName = selAtt.att.path || selAtt.name;
+            const part = asset.parts.find((p) => p.name === partName);
+            const imgUrl = part?.url || `/api/assets/${asset.id}/images/${partName}.png`;
+            setTracing(true);
+            try {
+              const traced = await traceImageToMesh(
+                imgUrl,
+                selAtt.att.width || part?.width || 100,
+                selAtt.att.height || part?.height || 100,
+                16
+              );
+              store.updateAttachment(selAtt.skin, selAtt.slot, selAtt.name, {
+                uvs: traced.uvs,
+                vertices: traced.vertices,
+                triangles: traced.triangles,
+                hull: traced.hull,
+                edges: traced.edges,
+              });
+            } catch (err) {
+              console.error(err);
+            } finally {
+              setTracing(false);
+            }
+          }}
+          className="spine-btn text-emerald-300 disabled:opacity-40"
+          title="沿圖片透明邊緣自動描邊產生緊密網格"
+        >
+          {tracing ? 'Tracing...' : 'Auto Trace (輪廓描邊)'}
+        </button>
+
+        <button
+          onClick={() => store.createLinkedMesh(selAtt.skin, selAtt.slot, selAtt.name)}
+          className="spine-btn text-cyan-300"
+        >
+          + Linked Mesh
         </button>
 
         {[2, 3, 4, 6].map((n) => (
@@ -434,6 +507,22 @@ export const GhostingView: React.FC<ViewProps> = ({ store }) => {
       </div>
 
       <div className="flex items-center gap-4 text-[10px]">
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={g.showBones}
+            onChange={(e) => store.setGhosting((p) => ({ ...p, showBones: e.target.checked }))}
+          />
+          <span>顯示骨骼殘影 (Bones)</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={g.showImages}
+            onChange={(e) => store.setGhosting((p) => ({ ...p, showImages: e.target.checked }))}
+          />
+          <span>顯示圖片殘影 (Images)</span>
+        </label>
         <label className="flex items-center gap-1.5">
           <span className="text-spine-muted">Before Color</span>
           <input
@@ -457,8 +546,12 @@ export const GhostingView: React.FC<ViewProps> = ({ store }) => {
   );
 };
 
-/* =========================== 5. SKINS VIEW (COMBINER) =========================== */
-export const SkinsView: React.FC<ViewProps> = ({ store }) => {
+/* =========================== 5. SKINS VIEW (COMBINER + SKIN BONES & PLACEHOLDERS) =========================== */
+export const SkinsView: React.FC<ViewProps> = ({ store, asset }) => {
+  const [phSlot, setPhSlot] = useState(store.skeletonData.slots[0]?.name || '');
+  const [phName, setPhName] = useState('weapon_slot');
+  const [phImage, setPhImage] = useState(asset?.parts[0]?.name || '');
+
   const togglePin = (skinName: string) => {
     store.setPinnedSkins((prev) =>
       prev.includes(skinName)
@@ -469,12 +562,14 @@ export const SkinsView: React.FC<ViewProps> = ({ store }) => {
     );
   };
 
+  const activeSkinObj = store.skeletonData.skins.find((s) => s.name === store.activeSkin);
+
   return (
-    <div className="p-3 bg-spine-panel h-full text-[11px] flex flex-col gap-2 overflow-y-auto">
+    <div className="p-3 bg-spine-panel h-full text-[11px] flex flex-col gap-2.5 overflow-y-auto">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 font-semibold text-white">
           <Shirt className="w-3.5 h-3.5 text-emerald-400" />
-          Skins Combiner (多皮膚混合穿戴預覽)
+          Skins Combiner & Skin Placeholders (多皮膚混合 / 皮膚骨骼 / 佔位符)
         </div>
         <button onClick={() => store.addSkin()} className="spine-btn flex items-center gap-1">
           <Plus className="w-3 h-3 text-spine-green" />
@@ -484,24 +579,30 @@ export const SkinsView: React.FC<ViewProps> = ({ store }) => {
       <div className="flex flex-wrap gap-2">
         {store.skeletonData.skins.map((sk) => {
           const pinned = store.pinnedSkins.includes(sk.name);
+          const isEdit = store.activeSkin === sk.name;
           return (
             <div
               key={sk.name}
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-sm border ${
+              onClick={() => store.setActiveSkin(sk.name)}
+              className={`flex items-center gap-2 px-2.5 py-1 rounded-sm border cursor-pointer ${
                 pinned
                   ? 'bg-emerald-500/20 border-emerald-500 text-white'
                   : 'bg-spine-input border-spine-border text-spine-muted'
-              }`}
+              } ${isEdit ? 'ring-1 ring-spine-setup' : ''}`}
             >
               <input
                 type="checkbox"
                 checked={pinned}
+                onClick={(e) => e.stopPropagation()}
                 onChange={() => togglePin(sk.name)}
               />
               <span>{sk.name}</span>
               {sk.name !== 'default' && (
                 <button
-                  onClick={() => store.deleteSkin(sk.name)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    store.deleteSkin(sk.name);
+                  }}
                   className="text-red-400 hover:text-red-300"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -510,6 +611,74 @@ export const SkinsView: React.FC<ViewProps> = ({ store }) => {
             </div>
           );
         })}
+      </div>
+
+      {/* Skin Placeholder & Skin Bones Assignment */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1 border-t border-spine-border text-[10px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-spine-muted font-semibold">Skin Placeholder:</span>
+          <select
+            value={phSlot}
+            onChange={(e) => setPhSlot(e.target.value)}
+            className="spine-input w-24"
+          >
+            {store.skeletonData.slots.map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={phName}
+            onChange={(e) => setPhName(e.target.value)}
+            placeholder="placeholder 名稱"
+            className="spine-input w-24"
+          />
+          <select
+            value={phImage}
+            onChange={(e) => setPhImage(e.target.value)}
+            className="spine-input w-24"
+          >
+            {(asset?.parts || []).map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => {
+              if (phSlot && phName && phImage) {
+                store.createSkinPlaceholder(phSlot, phName, store.activeSkin, phImage);
+              }
+            }}
+            className="spine-btn text-emerald-300"
+          >
+            + 綁定至 {store.activeSkin}
+          </button>
+        </div>
+
+        {activeSkinObj && activeSkinObj.name !== 'default' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-spine-muted font-semibold">Skin Bones ({activeSkinObj.name}):</span>
+            {store.skeletonData.bones.slice(1, 8).map((b) => {
+              const inc = (activeSkinObj.bones || []).includes(b.name);
+              return (
+                <button
+                  key={b.name}
+                  onClick={() => store.toggleSkinBone(activeSkinObj.name, b.name)}
+                  className={`px-1.5 py-0.5 rounded-sm border ${
+                    inc
+                      ? 'bg-spine-setup/30 border-spine-setup text-white'
+                      : 'bg-spine-input border-spine-border text-spine-muted'
+                  }`}
+                >
+                  {b.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

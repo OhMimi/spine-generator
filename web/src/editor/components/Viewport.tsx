@@ -15,6 +15,7 @@ import { GeneratedAssetResponse } from '../../api';
 import { SpineStore } from '../useSpineStore';
 import { SPINE_BONE_PALETTE } from '../types';
 import {
+  applyWeightsBrush,
   computeBoneWorldTransforms,
   decodeMeshVertices,
   delaunayTriangulate,
@@ -23,6 +24,7 @@ import {
   isMeshWeighted,
   radToDeg,
   round2,
+  solveTwoBoneIK,
   worldToLocal,
 } from '../spineMath';
 
@@ -52,6 +54,7 @@ export const Viewport: React.FC<ViewportProps> = ({
 
   const [hoverBone, setHoverBone] = useState<string | null>(null);
   const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const cursorWorldRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [spacePressed, setSpacePressed] = useState(false);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
 
@@ -423,6 +426,13 @@ export const Viewport: React.FC<ViewportProps> = ({
                   spAnim.apply(skeleton, gt, gt, s.loop, [], 1, 0, 0);
                   skeleton.updateWorldTransform(Physics.pose);
 
+                  if (s.ghosting.showImages) {
+                    ctx.save();
+                    ctx.globalAlpha = s.ghosting.opacity * 0.65;
+                    renderer.draw(skeleton);
+                    ctx.restore();
+                  }
+
                   if (s.ghosting.showBones) {
                     ctx.save();
                     ctx.globalAlpha = s.ghosting.opacity;
@@ -772,6 +782,21 @@ export const Viewport: React.FC<ViewportProps> = ({
               ctx.lineTo(p.x1, p.y1);
               ctx.stroke();
             }
+
+            // Weights Brush Cursor Circle
+            if (s.tool === 'weights') {
+              const invZ = 1 / Math.max(cam.zoom, 0.25);
+              const cw = cursorWorldRef.current;
+              const bColor =
+                SPINE_BONE_PALETTE[s.weightsConfig.selectedBoneIndex % SPINE_BONE_PALETTE.length];
+              ctx.strokeStyle = bColor;
+              ctx.lineWidth = 1.5 * invZ;
+              ctx.setLineDash([4 * invZ, 3 * invZ]);
+              ctx.beginPath();
+              ctx.arc(cw.x, cw.y, s.weightsConfig.radius, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
           }
 
           ctx.restore();
@@ -850,6 +875,81 @@ export const Viewport: React.FC<ViewportProps> = ({
     }
 
     if (e.button !== 0) return;
+
+    // Weights Brush painting
+    if (store.tool === 'weights' && store.selection?.type === 'attachment') {
+      const sel = store.selection;
+      const skin = store.skeletonData.skins.find((sk) => sk.name === sel.skin);
+      const att = skin?.attachments?.[sel.slot]?.[sel.name];
+      const slotDef = store.skeletonData.slots.find((sl) => sl.name === sel.slot);
+      if (att && att.type === 'mesh' && slotDef) {
+        store.snapshotBeforeDrag();
+        const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+        const painted = applyWeightsBrush(
+          att,
+          slotDef.bone,
+          store.skeletonData.bones,
+          boneWorld,
+          world.x,
+          world.y,
+          store.weightsConfig.radius,
+          store.weightsConfig.selectedBoneIndex,
+          store.weightsConfig.mode,
+          store.weightsConfig.strength
+        );
+        if (painted) {
+          store.updateAttachment(sel.skin, sel.slot, sel.name, { vertices: painted }, true);
+        }
+        dragRef.current = {
+          kind: 'paintWeight',
+          startScreenX: sx,
+          startScreenY: sy,
+          startWorldX: world.x,
+          startWorldY: world.y,
+          startPanX: 0,
+          startPanY: 0,
+        };
+        return;
+      }
+    }
+
+    // Path / Clipping / BoundingBox vertex dragging
+    if (store.selection?.type === 'attachment') {
+      const sel = store.selection;
+      const skin = store.skeletonData.skins.find((sk) => sk.name === sel.skin);
+      const att = skin?.attachments?.[sel.slot]?.[sel.name];
+      const slotDef = store.skeletonData.slots.find((sl) => sl.name === sel.slot);
+      if (
+        att &&
+        (att.type === 'path' || att.type === 'clipping' || att.type === 'boundingbox') &&
+        att.vertices &&
+        slotDef
+      ) {
+        const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+        const bt = boneWorld.get(slotDef.bone);
+        const hitR = 11 / Math.max(cameraRef.current.zoom, 0.3);
+        for (let i = 0; i < att.vertices.length; i += 2) {
+          const lx = att.vertices[i];
+          const ly = att.vertices[i + 1];
+          const wx = bt ? bt.a * lx + bt.b * ly + bt.worldX : lx;
+          const wy = bt ? bt.c * lx + bt.d * ly + bt.worldY : ly;
+          if (Math.hypot(wx - world.x, wy - world.y) <= hitR) {
+            store.snapshotBeforeDrag();
+            dragRef.current = {
+              kind: 'pathVertex',
+              startScreenX: sx,
+              startScreenY: sy,
+              startWorldX: world.x,
+              startWorldY: world.y,
+              startPanX: 0,
+              startPanY: 0,
+              vertexIndex: i / 2,
+            };
+            return;
+          }
+        }
+      }
+    }
 
     // Mesh vertex editing
     if (store.tool === 'mesh' && store.selection?.type === 'attachment') {
@@ -967,6 +1067,7 @@ export const Viewport: React.FC<ViewportProps> = ({
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const world = screenToWorld(sx, sy);
+    cursorWorldRef.current = world;
     setCursorWorld({ x: round2(world.x), y: round2(world.y) });
 
     const d = dragRef.current;
@@ -989,6 +1090,58 @@ export const Viewport: React.FC<ViewportProps> = ({
       return;
     }
 
+    if (d.kind === 'paintWeight' && store.selection?.type === 'attachment') {
+      const sel = store.selection;
+      const skin = store.skeletonData.skins.find((sk) => sk.name === sel.skin);
+      const att = skin?.attachments?.[sel.slot]?.[sel.name];
+      const slotDef = store.skeletonData.slots.find((sl) => sl.name === sel.slot);
+      if (att && att.type === 'mesh' && slotDef) {
+        const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+        const painted = applyWeightsBrush(
+          att,
+          slotDef.bone,
+          store.skeletonData.bones,
+          boneWorld,
+          world.x,
+          world.y,
+          store.weightsConfig.radius,
+          store.weightsConfig.selectedBoneIndex,
+          store.weightsConfig.mode,
+          store.weightsConfig.strength
+        );
+        if (painted) {
+          store.updateAttachment(sel.skin, sel.slot, sel.name, { vertices: painted }, true);
+        }
+      }
+      return;
+    }
+
+    if (d.kind === 'pathVertex' && d.vertexIndex !== undefined && store.selection?.type === 'attachment') {
+      const sel = store.selection;
+      const skin = store.skeletonData.skins.find((sk) => sk.name === sel.skin);
+      const att = skin?.attachments?.[sel.slot]?.[sel.name];
+      const slotDef = store.skeletonData.slots.find((sl) => sl.name === sel.slot);
+      if (att && att.vertices && slotDef) {
+        const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+        const bt = boneWorld.get(slotDef.bone);
+        const lp = worldToLocal(bt, world.x, world.y);
+        const nextVerts = [...att.vertices];
+        const idx = d.vertexIndex * 2;
+        if (store.mode === 'animate' && store.activeAnimation) {
+          // FFD Deform keyframe delta relative to setup vertices
+          const deltas = nextVerts.map((v, i) =>
+            i === idx ? round2(lp.x - v) : i === idx + 1 ? round2(lp.y - v) : 0
+          );
+          store.upsertDeformKey(sel.skin, sel.slot, sel.name, deltas, true);
+        } else {
+          nextVerts[idx] = round2(lp.x);
+          nextVerts[idx + 1] = round2(lp.y);
+          store.updateAttachment(sel.skin, sel.slot, sel.name, { vertices: nextVerts }, true);
+        }
+      }
+      return;
+    }
+
     if (d.kind === 'meshVertex' && d.vertexIndex !== undefined && store.selection?.type === 'attachment') {
       const sel = store.selection;
       const skin = store.skeletonData.skins.find((sk) => sk.name === sel.skin);
@@ -998,18 +1151,33 @@ export const Viewport: React.FC<ViewportProps> = ({
         const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
         const decoded = decodeMeshVertices(att, slotDef.bone, store.skeletonData.bones, boneWorld);
         if (decoded[d.vertexIndex]) {
-          decoded[d.vertexIndex].worldX = world.x;
-          decoded[d.vertexIndex].worldY = world.y;
-          // Update weighted local positions if weighted
-          if (isMeshWeighted(att)) {
-            decoded[d.vertexIndex].weights = decoded[d.vertexIndex].weights.map((w) => {
-              const bt = boneWorld.get(store.skeletonData.bones[w.boneIndex]?.name || '');
-              const lp = worldToLocal(bt, world.x, world.y);
-              return { ...w, x: lp.x, y: lp.y };
-            });
+          if (store.mode === 'animate' && store.activeAnimation && !isMeshWeighted(att)) {
+            // Animate Mode: Write FFD Deform Keyframe relative to setup vertices!
+            const lp = worldToLocal(boneWorld.get(slotDef.bone), world.x, world.y);
+            const setupVerts = att.vertices || [];
+            const anim = store.skeletonData.animations[store.activeAnimation];
+            const existingDef = anim?.attachments?.[sel.skin]?.[sel.slot]?.[sel.name]?.deform?.find(
+              (k) => Math.abs((k.time ?? 0) - store.currentTime) < 0.005
+            );
+            const deltas = existingDef?.vertices
+              ? [...existingDef.vertices]
+              : new Array(setupVerts.length).fill(0);
+            deltas[d.vertexIndex * 2] = round2(lp.x - (setupVerts[d.vertexIndex * 2] ?? 0));
+            deltas[d.vertexIndex * 2 + 1] = round2(lp.y - (setupVerts[d.vertexIndex * 2 + 1] ?? 0));
+            store.upsertDeformKey(sel.skin, sel.slot, sel.name, deltas, true);
+          } else {
+            decoded[d.vertexIndex].worldX = world.x;
+            decoded[d.vertexIndex].worldY = world.y;
+            if (isMeshWeighted(att)) {
+              decoded[d.vertexIndex].weights = decoded[d.vertexIndex].weights.map((w) => {
+                const bt = boneWorld.get(store.skeletonData.bones[w.boneIndex]?.name || '');
+                const lp = worldToLocal(bt, world.x, world.y);
+                return { ...w, x: lp.x, y: lp.y };
+              });
+            }
+            const encoded = encodeMeshVertices(decoded, isMeshWeighted(att), slotDef.bone, boneWorld);
+            store.updateAttachment(sel.skin, sel.slot, sel.name, { vertices: encoded }, true);
           }
-          const encoded = encodeMeshVertices(decoded, isMeshWeighted(att), slotDef.bone, boneWorld);
-          store.updateAttachment(sel.skin, sel.slot, sel.name, { vertices: encoded }, true);
         }
       }
       return;
@@ -1021,7 +1189,36 @@ export const Viewport: React.FC<ViewportProps> = ({
       const dx = world.x - d.startWorldX;
       const dy = world.y - d.startWorldY;
 
-      if (d.kind === 'rotate' || d.kind === 'pose') {
+      if (d.kind === 'pose') {
+        // 2-Bone Interactive Pose IK when bone has a non-root parent
+        const boneDef = store.skeletonData.bones.find((b) => b.name === d.boneName);
+        const parentDef = boneDef?.parent
+          ? store.skeletonData.bones.find((b) => b.name === boneDef.parent)
+          : undefined;
+        if (boneDef && parentDef && parentDef.name !== 'root') {
+          const boneWorld = computeBoneWorldTransforms(store.skeletonData.bones);
+          const pWorld = boneWorld.get(parentDef.name);
+          const gpWorld = parentDef.parent ? boneWorld.get(parentDef.parent) : undefined;
+          if (pWorld) {
+            const L1 = Math.max(parentDef.length || Math.hypot(boneDef.x ?? 0, boneDef.y ?? 0), 12);
+            const L2 = Math.max(boneDef.length || 30, 12);
+            const solved = solveTwoBoneIK(pWorld.worldX, pWorld.worldY, L1, L2, world.x, world.y, true);
+            const parentLocalRot = round2(solved.parentWorldDeg - (gpWorld?.worldRotation ?? 0));
+            store.updateBone(parentDef.name, { rotation: parentLocalRot }, true);
+            store.updateBone(boneDef.name, { rotation: solved.childLocalDeg }, true);
+            return;
+          }
+        }
+        // Fallback 1-bone aim
+        const bx = spBone?.worldX ?? 0;
+        const by = spBone?.worldY ?? 0;
+        const a0 = Math.atan2(d.startWorldY - by, d.startWorldX - bx);
+        const a1 = Math.atan2(world.y - by, world.x - bx);
+        let deltaDeg = radToDeg(a1 - a0);
+        if (deltaDeg > 180) deltaDeg -= 360;
+        if (deltaDeg < -180) deltaDeg += 360;
+        store.updateBone(d.boneName, { rotation: round2(d.initialVal.rotation + deltaDeg) }, true);
+      } else if (d.kind === 'rotate') {
         const bx = spBone?.worldX ?? 0;
         const by = spBone?.worldY ?? 0;
         const a0 = Math.atan2(d.startWorldY - by, d.startWorldX - bx);

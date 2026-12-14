@@ -118,3 +118,58 @@ export async function uploadPartImage(
   if (!res.ok) throw new Error(data.error || '圖片上傳失敗');
   return data;
 }
+
+export interface AudioFileItem {
+  name: string;
+  url: string;
+}
+
+export async function listAudioFiles(assetId: string): Promise<AudioFileItem[]> {
+  const res = await fetch(`/api/assets/${assetId}/audio`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return data.files || [];
+}
+
+export async function uploadAudioFile(assetId: string, file: File): Promise<AudioFileItem> {
+  const fd = new FormData();
+  fd.append('audio', file);
+  const res = await fetch(`/api/assets/${assetId}/audio`, {
+    method: 'POST',
+    body: fd,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '音訊上傳失敗');
+  return { name: data.name, url: data.url };
+}
+
+export async function exportBinarySkel(assetId: string, skeletonJson: any): Promise<Blob> {
+  const res = await fetch(`/api/assets/${assetId}/export-skel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(skeletonJson),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || '匯出 .skel 失敗');
+  }
+  return res.blob();
+}
+
+export async function importSpineZip(file: File): Promise<GeneratedAssetResponse> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/assets/import-spine', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '匯入 Spine ZIP 失敗');
+  return data;
+}
+
+export async function importPsdFile(file: File): Promise<GeneratedAssetResponse> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/assets/import-psd', { method: 'POST', body: fd });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '匯入 PSD 失敗');
+  return data;
+}

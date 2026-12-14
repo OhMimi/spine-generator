@@ -1,7 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ChevronFirst,
   ChevronLast,
+  ClipboardPaste,
+  Copy,
   Eraser,
   KeyRound,
   Pause,
@@ -36,6 +39,11 @@ const PROP_COLORS: Record<string, string> = {
   shear: '#e6c54c',
   attachment: '#f472b6',
   rgba: '#b678e8',
+  deform: '#c084fc',
+  ik: '#facc15',
+  transform: '#22d3ee',
+  path: '#f472b6',
+  physics: '#a855f7',
   event: '#ffffff',
 };
 
@@ -89,6 +97,81 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
           color: PROP_COLORS[prop] || '#f472b6',
           times: arr.map((k: any) => k.time ?? 0),
         });
+      }
+    }
+
+    // Constraint Timelines (IK, Transform, Path, Physics)
+    for (const [ikName, arr] of Object.entries(anim.ik || {})) {
+      if (!arr || arr.length === 0) continue;
+      list.push({
+        id: `ik:${ikName}`,
+        label: ikName,
+        sublabel: 'ik',
+        category: 'ik',
+        targetName: ikName,
+        property: 'ik',
+        color: PROP_COLORS.ik,
+        times: arr.map((k) => k.time ?? 0),
+      });
+    }
+    for (const [trName, arr] of Object.entries(anim.transform || {})) {
+      if (!arr || arr.length === 0) continue;
+      list.push({
+        id: `transform:${trName}`,
+        label: trName,
+        sublabel: 'transform',
+        category: 'transform',
+        targetName: trName,
+        property: 'transform',
+        color: PROP_COLORS.transform,
+        times: arr.map((k) => k.time ?? 0),
+      });
+    }
+    for (const [pName, tl] of Object.entries(anim.path || {})) {
+      const arr = tl.position || [];
+      if (arr.length === 0) continue;
+      list.push({
+        id: `path:${pName}`,
+        label: pName,
+        sublabel: 'path',
+        category: 'path',
+        targetName: pName,
+        property: 'position',
+        color: PROP_COLORS.path,
+        times: arr.map((k: any) => k.time ?? 0),
+      });
+    }
+    for (const [phName, tl] of Object.entries(anim.physics || {})) {
+      const arr = tl.mix || [];
+      if (arr.length === 0) continue;
+      list.push({
+        id: `physics:${phName}`,
+        label: phName,
+        sublabel: 'physics',
+        category: 'physics',
+        targetName: phName,
+        property: 'mix',
+        color: PROP_COLORS.physics,
+        times: arr.map((k: any) => k.time ?? 0),
+      });
+    }
+
+    // Deform (FFD) Timelines
+    for (const [skinName, skinMap] of Object.entries(anim.attachments || {})) {
+      for (const [slotName, slotMap] of Object.entries(skinMap || {})) {
+        for (const [attName, attTl] of Object.entries(slotMap || {})) {
+          if (!attTl.deform || attTl.deform.length === 0) continue;
+          list.push({
+            id: `deform:${skinName}:${slotName}:${attName}`,
+            label: attName,
+            sublabel: 'deform',
+            category: 'deform',
+            targetName: `${skinName}:${slotName}:${attName}`,
+            property: 'deform',
+            color: PROP_COLORS.deform,
+            times: attTl.deform.map((k) => k.time ?? 0),
+          });
+        }
       }
     }
 
@@ -265,6 +348,30 @@ export const DopesheetPanel: React.FC<DopesheetPanelProps> = ({ store }) => {
           >
             <KeyRound className="w-3 h-3" />
             Key
+          </button>
+          <button
+            onClick={() => store.copySelectedKeys()}
+            disabled={store.selectedKeys.length === 0}
+            className="spine-btn flex items-center gap-1 disabled:opacity-40"
+            title="複製選取的關鍵幀 (Copy Keys)"
+          >
+            <Copy className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => store.pasteKeysAtCurrentTime()}
+            disabled={store.copiedKeys.length === 0}
+            className="spine-btn flex items-center gap-1 disabled:opacity-40"
+            title="在目前播放頭貼上關鍵幀 (Paste Keys)"
+          >
+            <ClipboardPaste className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => store.offsetAnimationKeys(3)}
+            className="spine-btn flex items-center gap-1"
+            title="Offset +3 Frames (循環位移 +3 幀)"
+          >
+            <ArrowLeftRight className="w-3 h-3 text-cyan-300" />
+            Offset
           </button>
           <button
             onClick={() => store.deleteKeyframes(store.selectedKeys)}

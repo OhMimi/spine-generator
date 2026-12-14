@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { Camera, Download, FileJson, Package, Save, Video, X } from 'lucide-react';
-import { GeneratedAssetResponse, saveSkeletonJson } from '../../api';
+import JSZip from 'jszip';
+import { GIFEncoder, applyPalette, quantize } from 'gifenc';
+import { Binary, Camera, Download, FileJson, Film, Images, Package, Save, Video, X } from 'lucide-react';
+import { exportBinarySkel, GeneratedAssetResponse, saveSkeletonJson } from '../../api';
 import { SpineStore } from '../useSpineStore';
+import { getAnimationDuration } from '../spineMath';
 
 interface ExportModalProps {
   open: boolean;
@@ -20,6 +23,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 }) => {
   const [saving, setSaving] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [exportingSeq, setExportingSeq] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   if (!open) return null;
@@ -49,6 +53,110 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     a.download = `${asset?.name || 'skeleton'}_spine42.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadSkel = async () => {
+    if (!asset) return;
+    setStatusMsg('正在編譯 Spine 4.2 Binary (.skel)...');
+    try {
+      const blob = await exportBinarySkel(asset.id, store.skeletonData);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${asset.name || 'skeleton'}_spine42.skel`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg('已成功匯出 Spine 4.2 二進位 .skel 檔案！');
+    } catch (err: any) {
+      setStatusMsg(`匯出 .skel 失敗：${err?.message}`);
+    }
+  };
+
+  const handleExportPngSequence = async () => {
+    if (!canvas) return;
+    setExportingSeq(true);
+    setStatusMsg('正在擷取 PNG Sequence 連續影格...');
+    const wasPlaying = store.playing;
+    store.setPlaying(false);
+    if (store.mode !== 'animate') store.setMode('animate');
+
+    try {
+      const anim = store.skeletonData.animations[store.activeAnimation];
+      const dur = Math.max(getAnimationDuration(anim), 0.5);
+      const totalFrames = Math.min(60, Math.max(8, Math.round(dur * 24)));
+      const zip = new JSZip();
+
+      for (let i = 0; i < totalFrames; i++) {
+        store.setCurrentTime((i / totalFrames) * dur);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const dataUrl = canvas.toDataURL('image/png');
+        const base64 = dataUrl.split(',')[1];
+        zip.file(`frame_${String(i).padStart(4, '0')}.png`, base64, { base64: true });
+      }
+
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${asset?.name || 'spine'}_${store.activeAnimation || 'anim'}_png_seq.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg(`已成功匯出 ${totalFrames} 幀 PNG Sequence ZIP！`);
+    } catch (err: any) {
+      setStatusMsg(`匯出失敗：${err?.message}`);
+    } finally {
+      store.setPlaying(wasPlaying);
+      setExportingSeq(false);
+    }
+  };
+
+  const handleExportGif = async () => {
+    if (!canvas) return;
+    setExportingSeq(true);
+    setStatusMsg('正在編碼 GIF 動畫...');
+    const wasPlaying = store.playing;
+    store.setPlaying(false);
+    if (store.mode !== 'animate') store.setMode('animate');
+
+    try {
+      const anim = store.skeletonData.animations[store.activeAnimation];
+      const dur = Math.max(getAnimationDuration(anim), 0.5);
+      const fpsGif = 15;
+      const totalFrames = Math.min(45, Math.max(8, Math.round(dur * fpsGif)));
+      const outW = 360;
+      const outH = Math.round((canvas.height / Math.max(canvas.width, 1)) * outW) || 360;
+
+      const tmp = document.createElement('canvas');
+      tmp.width = outW;
+      tmp.height = outH;
+      const tctx = tmp.getContext('2d')!;
+      const gif = GIFEncoder();
+
+      for (let i = 0; i < totalFrames; i++) {
+        store.setCurrentTime((i / totalFrames) * dur);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        tctx.clearRect(0, 0, outW, outH);
+        tctx.drawImage(canvas, 0, 0, outW, outH);
+        const { data } = tctx.getImageData(0, 0, outW, outH);
+        const palette = quantize(data, 128);
+        const index = applyPalette(data, palette);
+        gif.writeFrame(index, outW, outH, { palette, delay: Math.round(1000 / fpsGif) });
+      }
+      gif.finish();
+      const blob = new Blob([new Uint8Array(gif.bytes())], { type: 'image/gif' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${asset?.name || 'spine'}_${store.activeAnimation || 'anim'}.gif`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMsg(`已成功匯出 ${totalFrames} 幀 GIF 動畫！`);
+    } catch (err: any) {
+      setStatusMsg(`GIF 匯出失敗：${err?.message}`);
+    } finally {
+      store.setPlaying(wasPlaying);
+      setExportingSeq(false);
+    }
   };
 
   const handleSnapshotPng = () => {
@@ -134,18 +242,30 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </a>
           )}
 
-          <button
-            onClick={handleDownloadJson}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white transition"
-          >
-            <FileJson className="w-4 h-4 text-spine-key shrink-0" />
-            <div className="text-left">
-              <div className="font-semibold">匯出 Spine 4.2 JSON</div>
-              <div className="text-[10px] text-spine-muted">
-                相容 Spine 4.2 Editor 與 Unity / Godot / Cocos Runtime
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={handleDownloadJson}
+              className="flex items-center gap-2 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white transition"
+            >
+              <FileJson className="w-4 h-4 text-spine-key shrink-0" />
+              <div className="text-left">
+                <div className="font-semibold">Spine 4.2 JSON</div>
+                <div className="text-[9px] text-spine-muted">文字格式</div>
               </div>
-            </div>
-          </button>
+            </button>
+
+            <button
+              onClick={handleDownloadSkel}
+              disabled={!asset}
+              className="flex items-center gap-2 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white disabled:opacity-40 transition"
+            >
+              <Binary className="w-4 h-4 text-purple-400 shrink-0" />
+              <div className="text-left">
+                <div className="font-semibold">Binary (.skel)</div>
+                <div className="text-[9px] text-spine-muted">二進位格式</div>
+              </div>
+            </button>
+          </div>
 
           <div className="grid grid-cols-2 gap-2 pt-1">
             <button
@@ -153,7 +273,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white"
             >
               <Camera className="w-3.5 h-3.5 text-sky-400" />
-              匯出 PNG 截圖
+              PNG 截圖
+            </button>
+            <button
+              onClick={handleExportPngSequence}
+              disabled={exportingSeq}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white disabled:opacity-50"
+            >
+              <Images className="w-3.5 h-3.5 text-emerald-400" />
+              PNG Sequence ZIP
+            </button>
+            <button
+              onClick={handleExportGif}
+              disabled={exportingSeq}
+              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white disabled:opacity-50"
+            >
+              <Film className="w-3.5 h-3.5 text-amber-400" />
+              GIF 動畫
             </button>
             <button
               onClick={handleRecordWebM}
@@ -161,7 +297,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-sm bg-spine-control hover:bg-spine-controlHover border border-spine-border text-white disabled:opacity-50"
             >
               <Video className="w-3.5 h-3.5 text-spine-animate" />
-              {recording ? '錄製中 (3s)...' : '匯出 WebM 影片'}
+              {recording ? '錄製中 (3s)...' : 'WebM 影片'}
             </button>
           </div>
 

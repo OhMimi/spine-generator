@@ -5,6 +5,7 @@ import {
   Film,
   Ghost,
   Layers,
+  Music,
   Paintbrush,
   Pentagon,
   Redo2,
@@ -23,6 +24,7 @@ import { TreePanel } from './editor/components/TreePanel';
 import { PropertiesPanel } from './editor/components/PropertiesPanel';
 import { DopesheetPanel } from './editor/components/DopesheetPanel';
 import { GraphPanel } from './editor/components/GraphPanel';
+import { AudioPanel } from './editor/components/AudioPanel';
 import {
   GhostingView,
   MeshesView,
@@ -39,6 +41,7 @@ const BOTTOM_TABS: Array<{ id: BottomViewTab; label: string; icon: React.ReactNo
   { id: 'graph', label: 'Graph', icon: <Spline className="w-3 h-3" /> },
   { id: 'weights', label: 'Weights', icon: <Paintbrush className="w-3 h-3" /> },
   { id: 'meshes', label: 'Meshes', icon: <Pentagon className="w-3 h-3" /> },
+  { id: 'audio', label: 'Audio', icon: <Music className="w-3 h-3" /> },
   { id: 'preview', label: 'Preview', icon: <Layers className="w-3 h-3" /> },
   { id: 'ghosting', label: 'Ghosting', icon: <Ghost className="w-3 h-3" /> },
   { id: 'skins', label: 'Skins', icon: <Shirt className="w-3 h-3" /> },
@@ -348,11 +351,12 @@ export default function App() {
             <div className="flex-1 min-h-0 overflow-hidden">
               {store.bottomTab === 'dopesheet' && <DopesheetPanel store={store} />}
               {store.bottomTab === 'graph' && <GraphPanel store={store} />}
-              {store.bottomTab === 'weights' && <WeightsView store={store} />}
-              {store.bottomTab === 'meshes' && <MeshesView store={store} />}
+              {store.bottomTab === 'weights' && <WeightsView store={store} asset={currentAsset} />}
+              {store.bottomTab === 'meshes' && <MeshesView store={store} asset={currentAsset} />}
+              {store.bottomTab === 'audio' && <AudioPanel store={store} asset={currentAsset} />}
               {store.bottomTab === 'preview' && <PreviewView store={store} />}
               {store.bottomTab === 'ghosting' && <GhostingView store={store} />}
-              {store.bottomTab === 'skins' && <SkinsView store={store} />}
+              {store.bottomTab === 'skins' && <SkinsView store={store} asset={currentAsset} />}
               {store.bottomTab === 'metrics' && <MetricsView store={store} />}
             </div>
           </section>

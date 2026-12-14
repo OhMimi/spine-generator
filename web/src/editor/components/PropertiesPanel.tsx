@@ -130,6 +130,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
             </select>
           </div>
 
+          <label className="flex items-center gap-1.5 text-[10px] text-spine-muted cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(bone.skin)}
+              onChange={(e) => store.updateBone(bone.name, { skin: e.target.checked })}
+            />
+            Skin Bone (僅在指定皮膚啟用)
+          </label>
+
           {store.mode === 'animate' && (
             <div className="pt-1.5 border-t border-spine-border flex flex-wrap gap-1">
               {(['rotate', 'translate', 'scale', 'shear'] as const).map((prop) => (
@@ -388,6 +397,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
                   Edit Weights
                 </button>
               </div>
+              <button
+                onClick={() => store.createLinkedMesh(sel.skin, sel.slot, sel.name)}
+                className="w-full spine-btn text-[10px] text-cyan-300"
+              >
+                + 建立 Linked Mesh (連結網格)
+              </button>
             </div>
           )}
 
@@ -556,6 +571,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
               Uniform
             </label>
           </div>
+          {store.mode === 'animate' && (
+            <button
+              onClick={() => store.keyConstraint('ik', c.name)}
+              className="w-full spine-btn text-spine-key flex items-center justify-center gap-1"
+            >
+              <KeyRound className="w-3 h-3" />
+              Key IK Constraint
+            </button>
+          )}
         </div>
       );
     }
@@ -611,6 +635,29 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
               </span>
             </div>
           ))}
+          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-spine-border">
+            <NumInput
+              label="Off R"
+              value={c.rotation ?? 0}
+              onChange={(rotation) => store.updateTransformConstraint(c.name, { rotation })}
+            />
+            <NumInput
+              label="Off X"
+              value={c.x ?? 0}
+              onChange={(x) => store.updateTransformConstraint(c.name, { x })}
+            />
+            <NumInput
+              label="Off Y"
+              value={c.y ?? 0}
+              onChange={(y) => store.updateTransformConstraint(c.name, { y })}
+            />
+            <NumInput
+              label="Off SX"
+              step={0.05}
+              value={c.scaleX ?? 0}
+              onChange={(scaleX) => store.updateTransformConstraint(c.name, { scaleX })}
+            />
+          </div>
           <div className="flex gap-3 text-[10px]">
             <label className="flex items-center gap-1">
               <input
@@ -633,6 +680,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
               Relative
             </label>
           </div>
+          {store.mode === 'animate' && (
+            <button
+              onClick={() => store.keyConstraint('transform', c.name)}
+              className="w-full spine-btn text-spine-key flex items-center justify-center gap-1"
+            >
+              <KeyRound className="w-3 h-3" />
+              Key Transform Constraint
+            </button>
+          )}
         </div>
       );
     }
@@ -686,6 +742,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
               <option value="chainScale">Chain Scale</option>
             </select>
           </div>
+          {store.mode === 'animate' && (
+            <button
+              onClick={() => store.keyConstraint('path', c.name)}
+              className="w-full spine-btn text-spine-key flex items-center justify-center gap-1"
+            >
+              <KeyRound className="w-3 h-3" />
+              Key Path Position
+            </button>
+          )}
         </div>
       );
     }
@@ -764,6 +829,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ store }) => {
               onChange={(mix) => store.updatePhysicsConstraint(c.name, { mix })}
             />
           </div>
+          {store.mode === 'animate' && (
+            <button
+              onClick={() => store.keyConstraint('physics', c.name)}
+              className="w-full spine-btn text-spine-key flex items-center justify-center gap-1"
+            >
+              <KeyRound className="w-3 h-3" />
+              Key Physics Mix
+            </button>
+          )}
         </div>
       );
     }

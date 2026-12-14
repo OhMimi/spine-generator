@@ -14,6 +14,7 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragHandleRef = useRef<{ keyIdx: number; handle: 1 | 2 } | null>(null);
+  const dragKeyValueRef = useRef<{ keyIdx: number; time: number } | null>(null);
 
   const anim = store.skeletonData.animations[store.activeAnimation];
   const boneName =
@@ -97,11 +98,26 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const drag = dragHandleRef.current;
-    if (!drag || !svgRef.current) return;
+    if (!svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
     const sx = ((e.clientX - rect.left) / rect.width) * W;
     const sy = ((e.clientY - rect.top) / rect.height) * H;
+
+    // Dragging a keyframe point vertically edits its exact value!
+    if (dragKeyValueRef.current && boneName) {
+      const v = fromSvgY(sy);
+      const field: 'value' | 'x' | 'y' =
+        channel === 'rotate'
+          ? 'value'
+          : channel === 'translateX' || channel === 'scaleX'
+            ? 'x'
+            : 'y';
+      store.updateBoneKeyValue(boneName, propName, field, dragKeyValueRef.current.time, v, true);
+      return;
+    }
+
+    const drag = dragHandleRef.current;
+    if (!drag) return;
     const k0 = keys[drag.keyIdx];
     const k1 = keys[drag.keyIdx + 1];
     if (!k0 || !k1) return;
@@ -207,8 +223,14 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
             viewBox={`0 0 ${W} ${H}`}
             preserveAspectRatio="none"
             onPointerMove={handleSvgPointerMove}
-            onPointerUp={() => (dragHandleRef.current = null)}
-            onPointerLeave={() => (dragHandleRef.current = null)}
+            onPointerUp={() => {
+              dragHandleRef.current = null;
+              dragKeyValueRef.current = null;
+            }}
+            onPointerLeave={() => {
+              dragHandleRef.current = null;
+              dragKeyValueRef.current = null;
+            }}
             className="w-full h-full"
           >
             {/* Horizontal Value Grid */}
@@ -290,7 +312,7 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
               );
             })()}
 
-            {/* Keyframe Points */}
+            {/* Keyframe Points (drag vertically to adjust value) */}
             {keys.map((k, idx) => (
               <circle
                 key={idx}
@@ -300,10 +322,13 @@ export const GraphPanel: React.FC<GraphPanelProps> = ({ store }) => {
                 fill={idx === selectedIdx ? '#ffffff' : '#5bc269'}
                 stroke="#111"
                 strokeWidth="1"
-                className="cursor-pointer"
-                onClick={() => {
+                className="cursor-ns-resize"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  store.snapshotBeforeDrag();
                   setSelectedIdx(idx);
                   store.setCurrentTime(k.time);
+                  dragKeyValueRef.current = { keyIdx: idx, time: k.time };
                 }}
               />
             ))}

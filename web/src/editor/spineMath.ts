@@ -712,3 +712,238 @@ export function computeSkeletonMetrics(data: SpineSkeletonData, activeSkins: str
     totalKeyframes,
   };
 }
+
+/**
+ * Analytic 2-bone Inverse Kinematics solver (used by the interactive Pose tool).
+ * Given parent world origin (px, py), lengths L1, L2, and target (tx, ty),
+ * returns world angles (parentWorldDeg, childLocalDeg).
+ */
+export function solveTwoBoneIK(
+  px: number,
+  py: number,
+  L1: number,
+  L2: number,
+  tx: number,
+  ty: number,
+  bendPositive = true
+): { parentWorldDeg: number; childLocalDeg: number } {
+  const dx = tx - px;
+  const dy = ty - py;
+  const len1 = Math.max(L1, 1);
+  const len2 = Math.max(L2, 1);
+  const dist = clamp(Math.hypot(dx, dy), Math.abs(len1 - len2) + 0.001, len1 + len2 - 0.001);
+
+  const baseAngle = Math.atan2(dy, dx);
+  const cosA = clamp((len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist), -1, 1);
+  const cosB = clamp((len1 * len1 + len2 * len2 - dist * dist) / (2 * len1 * len2), -1, 1);
+
+  const angleA = Math.acos(cosA);
+  const angleB = Math.acos(cosB);
+  const dir = bendPositive ? 1 : -1;
+
+  const parentWorldRad = baseAngle - dir * angleA;
+  const childLocalRad = dir * (Math.PI - angleB);
+
+  return {
+    parentWorldDeg: round2(radToDeg(parentWorldRad)),
+    childLocalDeg: round2(radToDeg(childLocalRad)),
+  };
+}
+
+/**
+ * Spine Pro Auto-Trace: samples a part image's alpha channel on an offscreen canvas,
+ * traces the tight contour hull using radial ray-marching from the alpha centroid,
+ * adds interior points, and Delaunay-triangulates into a tight Spine 4.2 Mesh!
+ */
+export async function traceImageToMesh(
+  imageUrl: string,
+  width: number,
+  height: number,
+  hullSamples = 16,
+  alphaThreshold = 20
+): Promise<SpineAttachment> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const im = new Image();
+    im.crossOrigin = 'anonymous';
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error('無法載入圖片進行輪廓描邊'));
+    im.src = imageUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = img.width;
+  canvas.height = img.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D 不可用');
+  ctx.drawImage(img, 0, 0);
+  const { data } = ctx.getImageData(0, 0, img.width, img.height);
+
+  // Compute alpha centroid
+  let sumX = 0,
+    sumY = 0,
+    count = 0;
+  for (let y = 0; y < img.height; y += 2) {
+    for (let x = 0; x < img.width; x += 2) {
+      if (data[(y * img.width + x) * 4 + 3] > alphaThreshold) {
+        sumX += x;
+        sumY += y;
+        count++;
+      }
+    }
+  }
+  const cx = count > 0 ? sumX / count : img.width / 2;
+  const cy = count > 0 ? sumY / count : img.height / 2;
+  const maxR = Math.hypot(img.width, img.height);
+
+  // Radial raycast outward from centroid to find furthest opaque pixel along each ray
+  const hullPts: Array<{ u: number; v: number; x: number; y: number }> = [];
+  for (let i = 0; i < hullSamples; i++) {
+    const angle = (i / hullSamples) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    let bestR = 4;
+    for (let r = 4; r < maxR; r += 2) {
+      const px = Math.round(cx + dx * r);
+      const py = Math.round(cy + dy * r);
+      if (px < 0 || py < 0 || px >= img.width || py >= img.height) break;
+      if (data[(py * img.width + px) * 4 + 3] > alphaThreshold) {
+        bestR = r;
+      }
+    }
+    // Slight 3px padding outward so edges aren't clipped
+    const fx = clamp(cx + dx * (bestR + 3), 0, img.width);
+    const fy = clamp(cy + dy * (bestR + 3), 0, img.height);
+    const u = fx / img.width;
+    const v = fy / img.height;
+    hullPts.push({
+      u: round2(u),
+      v: round2(v),
+      x: round2((u - 0.5) * width),
+      y: round2((0.5 - v) * height),
+    });
+  }
+
+  // Add centroid + 4 inner ring vertices for smooth deformation
+  const innerPts: Array<{ u: number; v: number; x: number; y: number }> = [];
+  const cu = cx / img.width;
+  const cv = cy / img.height;
+  innerPts.push({
+    u: round2(cu),
+    v: round2(cv),
+    x: round2((cu - 0.5) * width),
+    y: round2((0.5 - cv) * height),
+  });
+  for (let i = 0; i < 4; i++) {
+    const h = hullPts[Math.floor((i * hullPts.length) / 4)];
+    const u = (cu + h.u) / 2;
+    const v = (cv + h.v) / 2;
+    innerPts.push({
+      u: round2(u),
+      v: round2(v),
+      x: round2((u - 0.5) * width),
+      y: round2((0.5 - v) * height),
+    });
+  }
+
+  const all = [...hullPts, ...innerPts];
+  const uvs: number[] = [];
+  const vertices: number[] = [];
+  for (const p of all) {
+    uvs.push(p.u, p.v);
+    vertices.push(p.x, p.y);
+  }
+
+  const triangles = delaunayTriangulate(all.map((p) => ({ x: p.x, y: p.y })));
+  const edges: number[] = [];
+  for (let i = 0; i < hullPts.length; i++) {
+    edges.push(i * 2, ((i + 1) % hullPts.length) * 2);
+  }
+
+  return {
+    type: 'mesh',
+    width,
+    height,
+    uvs,
+    vertices,
+    triangles,
+    hull: hullPts.length,
+    edges,
+  };
+}
+
+/**
+ * Applies a Weights Brush stroke at (brushWorldX, brushWorldY) to a mesh attachment.
+ */
+export function applyWeightsBrush(
+  att: SpineAttachment,
+  slotBoneName: string,
+  bones: SpineBone[],
+  boneWorld: Map<string, BoneWorldTransform>,
+  brushWorldX: number,
+  brushWorldY: number,
+  radius: number,
+  targetBoneIndex: number,
+  mode: 'direct' | 'add' | 'remove' | 'smooth' | 'replace',
+  strength: number
+): number[] | null {
+  const decoded = decodeMeshVertices(att, slotBoneName, bones, boneWorld);
+  let changed = false;
+  const targetBone = bones[targetBoneIndex];
+  const targetBt = targetBone ? boneWorld.get(targetBone.name) : undefined;
+  if (!targetBone || !targetBt) return null;
+
+  // Ensure unweighted mesh converts to weighted first (bound 100% to slot's bone)
+  const slotBoneIdx = Math.max(0, bones.findIndex((b) => b.name === slotBoneName));
+  const slotBt = boneWorld.get(slotBoneName);
+  for (const v of decoded) {
+    if (v.weights.length === 0) {
+      const lp = worldToLocal(slotBt, v.worldX, v.worldY);
+      v.weights = [{ boneIndex: slotBoneIdx, x: lp.x, y: lp.y, weight: 1 }];
+    }
+  }
+
+  for (const v of decoded) {
+    const dist = Math.hypot(v.worldX - brushWorldX, v.worldY - brushWorldY);
+    if (dist > radius) continue;
+    changed = true;
+    const falloff = 1 - dist / radius;
+    const delta = strength * falloff * 0.35;
+
+    let entry = v.weights.find((w) => w.boneIndex === targetBoneIndex);
+    if (!entry && mode !== 'remove') {
+      const lp = worldToLocal(targetBt, v.worldX, v.worldY);
+      entry = { boneIndex: targetBoneIndex, x: lp.x, y: lp.y, weight: 0 };
+      v.weights.push(entry);
+    }
+
+    if (mode === 'replace') {
+      const lp = worldToLocal(targetBt, v.worldX, v.worldY);
+      v.weights = [{ boneIndex: targetBoneIndex, x: lp.x, y: lp.y, weight: 1 }];
+      continue;
+    }
+
+    if (entry) {
+      if (mode === 'add' || mode === 'direct') {
+        entry.weight = clamp(entry.weight + delta, 0, 1);
+      } else if (mode === 'remove') {
+        entry.weight = clamp(entry.weight - delta, 0, 1);
+      } else if (mode === 'smooth') {
+        entry.weight = clamp(entry.weight * (1 - delta) + 0.5 * delta, 0, 1);
+      }
+    }
+
+    // Re-normalize remaining weights so sum === 1
+    v.weights = v.weights.filter((w) => w.weight > 0.005);
+    if (v.weights.length === 0) {
+      const lp = worldToLocal(slotBt, v.worldX, v.worldY);
+      v.weights = [{ boneIndex: slotBoneIdx, x: lp.x, y: lp.y, weight: 1 }];
+    } else {
+      const sum = v.weights.reduce((a, b) => a + b.weight, 0) || 1;
+      v.weights.forEach((w) => (w.weight /= sum));
+    }
+  }
+
+  if (!changed) return null;
+  return encodeMeshVertices(decoded, true, slotBoneName, boneWorld);
+}
+

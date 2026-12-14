@@ -33,9 +33,11 @@ import {
   decodeMeshVertices,
   delaunayTriangulate,
   encodeMeshVertices,
+  getAnimationDuration,
   getMeshBoundBoneIndices,
   isMeshWeighted,
   round2,
+  worldToLocal,
 } from './spineMath';
 
 const MAX_UNDO = 60;
@@ -339,7 +341,54 @@ export function useSpineStore() {
         }
 
         if (mode === 'setup') {
+          // Capture world transforms BEFORE edit if Compensate Bones or Images is enabled
+          const compBones = compensation.bones;
+          const compImages = compensation.images;
+          const preWorld = (compBones || compImages) ? computeBoneWorldTransforms(draft.bones) : null;
+
+          const oldRot = bone.rotation ?? 0;
+          const oldX = bone.x ?? 0;
+          const oldY = bone.y ?? 0;
           Object.assign(bone, patch);
+
+          if (preWorld && (compBones || compImages)) {
+            const postWorld = computeBoneWorldTransforms(draft.bones);
+            const postSelf = postWorld.get(boneName);
+
+            // Compensate direct child bones so they stay fixed in world space
+            if (compBones && postSelf) {
+              for (const child of draft.bones) {
+                if (child.parent !== boneName) continue;
+                const preChild = preWorld.get(child.name);
+                if (!preChild) continue;
+                const newLocal = worldToLocal(postSelf, preChild.worldX, preChild.worldY);
+                child.x = round2(newLocal.x);
+                child.y = round2(newLocal.y);
+                child.rotation = round2(preChild.worldRotation - postSelf.worldRotation);
+              }
+            }
+
+            // Compensate Region attachments on slots attached to this bone
+            if (compImages && postSelf) {
+              const dRot = (bone.rotation ?? 0) - oldRot;
+              const dX = (bone.x ?? 0) - oldX;
+              const dY = (bone.y ?? 0) - oldY;
+              const mySlots = draft.slots.filter((s) => s.bone === boneName).map((s) => s.name);
+              for (const skin of draft.skins) {
+                for (const sName of mySlots) {
+                  const attMap = skin.attachments?.[sName];
+                  if (!attMap) continue;
+                  for (const att of Object.values(attMap)) {
+                    if (!att.type || att.type === 'region' || att.type === 'point') {
+                      att.rotation = round2((att.rotation ?? 0) - dRot);
+                      att.x = round2((att.x ?? 0) - dX);
+                      att.y = round2((att.y ?? 0) - dY);
+                    }
+                  }
+                }
+              }
+            }
+          }
         } else {
           // In Animate mode, writing transform properties keys the delta relative to setup pose!
           if (patch.rotation !== undefined && activeAnimation) {
@@ -374,7 +423,7 @@ export function useSpineStore() {
       if (transient) updateSkeletonTransient(fn);
       else commitSkeleton(fn);
     },
-    [mode, activeAnimation, currentTime, commitSkeleton, updateSkeletonTransient, upsertBoneKey]
+    [mode, compensation, activeAnimation, currentTime, commitSkeleton, updateSkeletonTransient, upsertBoneKey]
   );
 
   const deleteBone = useCallback(
@@ -1118,6 +1167,332 @@ export function useSpineStore() {
     });
   }, []);
 
+  // --- Deform (FFD) Animation Keyframes ---
+  const upsertDeformKey = useCallback(
+    (
+      skinName: string,
+      slotName: string,
+      attName: string,
+      vertexDeltas: number[],
+      transient = false
+    ) => {
+      if (!activeAnimation) return;
+      const fn = (draft: SpineSkeletonData) => {
+        const anim = draft.animations[activeAnimation];
+        if (!anim) return;
+        if (!anim.attachments) anim.attachments = {};
+        if (!anim.attachments[skinName]) anim.attachments[skinName] = {};
+        if (!anim.attachments[skinName][slotName]) anim.attachments[skinName][slotName] = {};
+        if (!anim.attachments[skinName][slotName][attName]) {
+          anim.attachments[skinName][slotName][attName] = {};
+        }
+        const arr = (anim.attachments[skinName][slotName][attName].deform =
+          anim.attachments[skinName][slotName][attName].deform || []);
+        const t = Math.round(currentTime * 1000) / 1000;
+        const existing = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+        if (existing) {
+          existing.vertices = vertexDeltas;
+          existing.offset = 0;
+        } else {
+          arr.push({ time: t, offset: 0, vertices: vertexDeltas });
+          arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+        }
+      };
+      if (transient) updateSkeletonTransient(fn);
+      else commitSkeleton(fn);
+    },
+    [activeAnimation, currentTime, commitSkeleton, updateSkeletonTransient]
+  );
+
+  // --- Linked Mesh Creation ---
+  const createLinkedMesh = useCallback(
+    (sourceSkin: string, slotName: string, sourceMeshName: string, targetSkin?: string) => {
+      let createdName = '';
+      commitSkeleton((draft) => {
+        const dstSkinName = targetSkin || activeSkin || 'default';
+        const dstSkin = draft.skins.find((s) => s.name === dstSkinName) || draft.skins[0];
+        const srcSkin = draft.skins.find((s) => s.name === sourceSkin);
+        const srcMesh = srcSkin?.attachments?.[slotName]?.[sourceMeshName];
+        if (!dstSkin || !srcMesh || srcMesh.type !== 'mesh') return;
+        if (!dstSkin.attachments[slotName]) dstSkin.attachments[slotName] = {};
+        createdName = uniqueName(
+          `${sourceMeshName}_linked`,
+          Object.keys(dstSkin.attachments[slotName])
+        );
+        dstSkin.attachments[slotName][createdName] = {
+          type: 'linkedmesh',
+          skin: sourceSkin,
+          parent: sourceMeshName,
+          path: srcMesh.path || sourceMeshName,
+          width: srcMesh.width,
+          height: srcMesh.height,
+          timelines: true,
+        };
+      });
+      if (createdName) {
+        setSelection({
+          type: 'attachment',
+          skin: targetSkin || activeSkin || 'default',
+          slot: slotName,
+          name: createdName,
+        });
+      }
+    },
+    [activeSkin, commitSkeleton]
+  );
+
+  // --- Constraint Animation Keying (IK, Transform, Path, Physics) ---
+  const keyConstraint = useCallback(
+    (type: 'ik' | 'transform' | 'path' | 'physics', name: string) => {
+      if (!activeAnimation) return;
+      commitSkeleton((draft) => {
+        const anim = draft.animations[activeAnimation];
+        if (!anim) return;
+        const t = Math.round(currentTime * 1000) / 1000;
+
+        if (type === 'ik') {
+          const c = draft.ik?.find((x) => x.name === name);
+          if (!c) return;
+          if (!anim.ik) anim.ik = {};
+          const arr = (anim.ik[name] = anim.ik[name] || []);
+          const payload = {
+            time: t,
+            mix: c.mix ?? 1,
+            softness: c.softness ?? 0,
+            bendPositive: c.bendPositive !== false,
+            compress: Boolean(c.compress),
+            stretch: Boolean(c.stretch),
+          };
+          const ex = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+          if (ex) Object.assign(ex, payload);
+          else {
+            arr.push(payload);
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (type === 'transform') {
+          const c = draft.transform?.find((x) => x.name === name);
+          if (!c) return;
+          if (!anim.transform) anim.transform = {};
+          const arr = (anim.transform[name] = anim.transform[name] || []);
+          const payload = {
+            time: t,
+            mixRotate: c.mixRotate ?? 1,
+            mixX: c.mixX ?? 1,
+            mixY: c.mixY ?? 1,
+            mixScaleX: c.mixScaleX ?? 0,
+            mixScaleY: c.mixScaleY ?? 0,
+            mixShearY: c.mixShearY ?? 0,
+          };
+          const ex = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+          if (ex) Object.assign(ex, payload);
+          else {
+            arr.push(payload);
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (type === 'path') {
+          const c = draft.path?.find((x) => x.name === name);
+          if (!c) return;
+          if (!anim.path) anim.path = {};
+          if (!anim.path[name]) anim.path[name] = {};
+          const arr = (anim.path[name].position = anim.path[name].position || []);
+          const ex = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+          if (ex) ex.value = c.position ?? 0;
+          else {
+            arr.push({ time: t, value: c.position ?? 0 });
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        } else if (type === 'physics') {
+          const c = draft.physics?.find((x) => x.name === name);
+          if (!c) return;
+          if (!anim.physics) anim.physics = {};
+          if (!anim.physics[name]) anim.physics[name] = {};
+          const arr = (anim.physics[name].mix = anim.physics[name].mix || []);
+          const ex = arr.find((k) => Math.abs((k.time ?? 0) - t) < 0.005);
+          if (ex) ex.value = c.mix ?? 1;
+          else {
+            arr.push({ time: t, value: c.mix ?? 1 });
+            arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+          }
+        }
+      });
+    },
+    [activeAnimation, currentTime, commitSkeleton]
+  );
+
+  // --- Skin Bones, Skin Constraints & Skin Placeholders ---
+  const toggleSkinBone = useCallback(
+    (skinName: string, boneName: string) => {
+      if (skinName === 'default') return;
+      commitSkeleton((draft) => {
+        const skin = draft.skins.find((s) => s.name === skinName);
+        if (!skin) return;
+        skin.bones = skin.bones || [];
+        if (skin.bones.includes(boneName)) {
+          skin.bones = skin.bones.filter((b) => b !== boneName);
+        } else {
+          skin.bones.push(boneName);
+          const bone = draft.bones.find((b) => b.name === boneName);
+          if (bone) bone.skin = true;
+        }
+      });
+    },
+    [commitSkeleton]
+  );
+
+  const toggleSkinConstraint = useCallback(
+    (skinName: string, type: 'ik' | 'transform' | 'path' | 'physics', name: string) => {
+      if (skinName === 'default') return;
+      commitSkeleton((draft) => {
+        const skin = draft.skins.find((s) => s.name === skinName);
+        if (!skin) return;
+        skin[type] = skin[type] || [];
+        if (skin[type]!.includes(name)) {
+          skin[type] = skin[type]!.filter((n) => n !== name);
+        } else {
+          skin[type]!.push(name);
+          const list = draft[type] as Array<{ name: string; skin?: boolean }> | undefined;
+          const item = list?.find((c) => c.name === name);
+          if (item) item.skin = true;
+        }
+      });
+    },
+    [commitSkeleton]
+  );
+
+  const createSkinPlaceholder = useCallback(
+    (slotName: string, placeholderName: string, targetSkinName: string, imageName: string) => {
+      commitSkeleton((draft) => {
+        const skin = draft.skins.find((s) => s.name === targetSkinName);
+        if (!skin) return;
+        if (!skin.attachments[slotName]) skin.attachments[slotName] = {};
+        skin.attachments[slotName][placeholderName] = {
+          type: 'region',
+          name: imageName,
+          path: imageName,
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 100,
+        };
+        const slot = draft.slots.find((s) => s.name === slotName);
+        if (slot) slot.attachment = placeholderName;
+      });
+    },
+    [commitSkeleton]
+  );
+
+  // --- Dopesheet Copy / Paste / Circular Loop Offset ---
+  const copySelectedKeys = useCallback(() => {
+    if (!activeAnimation || selectedKeys.length === 0) return;
+    const anim = skeletonData.animations[activeAnimation];
+    if (!anim) return;
+    const minTime = Math.min(...selectedKeys.map((k) => k.time));
+    const buffer: Array<{ key: SelectedKeyframe; relTime: number; data: any }> = [];
+
+    for (const k of selectedKeys) {
+      let arr: Array<Record<string, any>> | undefined;
+      if (k.category === 'bone') arr = (anim.bones?.[k.targetName] as any)?.[k.property];
+      else if (k.category === 'slot') arr = (anim.slots?.[k.targetName] as any)?.[k.property];
+      const found = arr?.find((item) => Math.abs((item.time ?? 0) - k.time) < 0.005);
+      if (found) {
+        buffer.push({ key: k, relTime: k.time - minTime, data: cloneData(found) });
+      }
+    }
+    setCopiedKeys(buffer);
+  }, [activeAnimation, selectedKeys, skeletonData.animations]);
+
+  const pasteKeysAtCurrentTime = useCallback(() => {
+    if (!activeAnimation || copiedKeys.length === 0) return;
+    commitSkeleton((draft) => {
+      const anim = draft.animations[activeAnimation];
+      if (!anim) return;
+      for (const entry of copiedKeys) {
+        const newTime = Math.round((currentTime + entry.relTime) * 1000) / 1000;
+        const payload = { ...cloneData(entry.data), time: newTime };
+        if (entry.key.category === 'bone') {
+          if (!anim.bones) anim.bones = {};
+          if (!anim.bones[entry.key.targetName]) anim.bones[entry.key.targetName] = {};
+          const tl = anim.bones[entry.key.targetName] as any;
+          tl[entry.key.property] = tl[entry.key.property] || [];
+          const arr = tl[entry.key.property] as Array<Record<string, any>>;
+          const idx = arr.findIndex((x) => Math.abs((x.time ?? 0) - newTime) < 0.005);
+          if (idx >= 0) arr[idx] = payload;
+          else arr.push(payload);
+          arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+        } else if (entry.key.category === 'slot') {
+          if (!anim.slots) anim.slots = {};
+          if (!anim.slots[entry.key.targetName]) anim.slots[entry.key.targetName] = {};
+          const tl = anim.slots[entry.key.targetName] as any;
+          tl[entry.key.property] = tl[entry.key.property] || [];
+          const arr = tl[entry.key.property] as Array<Record<string, any>>;
+          const idx = arr.findIndex((x) => Math.abs((x.time ?? 0) - newTime) < 0.005);
+          if (idx >= 0) arr[idx] = payload;
+          else arr.push(payload);
+          arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+        }
+      }
+    });
+  }, [activeAnimation, copiedKeys, currentTime, commitSkeleton]);
+
+  const offsetAnimationKeys = useCallback(
+    (deltaFrames: number) => {
+      if (!activeAnimation || deltaFrames === 0) return;
+      commitSkeleton((draft) => {
+        const anim = draft.animations[activeAnimation];
+        if (!anim) return;
+        const dur = getAnimationDuration(anim);
+        if (dur <= 0) return;
+        const shift = deltaFrames / fps;
+
+        const shiftArr = (arr?: Array<{ time?: number }>) => {
+          if (!arr || arr.length === 0) return;
+          for (const k of arr) {
+            let nt = ((k.time ?? 0) + shift) % dur;
+            if (nt < 0) nt += dur;
+            k.time = Math.round(nt * 1000) / 1000;
+          }
+          arr.sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+        };
+
+        for (const tl of Object.values(anim.bones || {})) {
+          shiftArr(tl.rotate);
+          shiftArr(tl.translate);
+          shiftArr(tl.scale);
+          shiftArr(tl.shear);
+        }
+        for (const tl of Object.values(anim.slots || {})) {
+          shiftArr(tl.attachment);
+          shiftArr(tl.rgba);
+        }
+      });
+    },
+    [activeAnimation, fps, commitSkeleton]
+  );
+
+  // --- Graph Editor direct Y-value edit ---
+  const updateBoneKeyValue = useCallback(
+    (
+      boneName: string,
+      prop: 'rotate' | 'translate' | 'scale',
+      field: 'value' | 'x' | 'y',
+      time: number,
+      newValue: number,
+      transient = false
+    ) => {
+      if (!activeAnimation) return;
+      const fn = (draft: SpineSkeletonData) => {
+        const arr = (draft.animations[activeAnimation]?.bones?.[boneName] as any)?.[prop] as
+          | Array<Record<string, any>>
+          | undefined;
+        const item = arr?.find((k) => Math.abs((k.time ?? 0) - time) < 0.005);
+        if (item) item[field] = round2(newValue);
+      };
+      if (transient) updateSkeletonTransient(fn);
+      else commitSkeleton(fn);
+    },
+    [activeAnimation, commitSkeleton, updateSkeletonTransient]
+  );
+
   return {
     skeletonData,
     revision,
@@ -1224,6 +1599,16 @@ export function useSpineStore() {
     deleteKeyframes,
     setKeyframeCurve,
     cleanupRedundantKeys,
+    upsertDeformKey,
+    createLinkedMesh,
+    keyConstraint,
+    toggleSkinBone,
+    toggleSkinConstraint,
+    createSkinPlaceholder,
+    copySelectedKeys,
+    pasteKeysAtCurrentTime,
+    offsetAnimationKeys,
+    updateBoneKeyValue,
   };
 }
 

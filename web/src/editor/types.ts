@@ -17,6 +17,7 @@ export type BottomViewTab =
   | 'graph'
   | 'weights'
   | 'meshes'
+  | 'audio'
   | 'preview'
   | 'ghosting'
   | 'skins'
@@ -305,9 +306,9 @@ export interface CompensationOptions {
 }
 
 export interface SelectedKeyframe {
-  category: 'bone' | 'slot' | 'ik' | 'transform' | 'event' | 'drawOrder' | 'deform';
+  category: 'bone' | 'slot' | 'ik' | 'transform' | 'path' | 'physics' | 'event' | 'drawOrder' | 'deform';
   targetName: string;
-  property: string; // e.g. 'rotate' | 'translate' | 'scale' | 'shear' | 'attachment' | 'rgba' | 'deform'
+  property: string; // e.g. 'rotate' | 'translate' | 'scale' | 'shear' | 'attachment' | 'rgba' | 'deform' | 'mix'
   time: number;
 }
 
